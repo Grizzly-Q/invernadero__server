@@ -9,6 +9,8 @@ import { dbConfig } from './config/db.config';
 import { DbModule } from './db/db.module';
 import { validateEnvironment } from './config/environment.validation';
 import { ControllersModule } from './controllers/controllers.module';
+import { GreenhousesModule } from './greenhouses/greenhouses.module';
+import { NotificationsModule } from './notifications/notifications.module';
 import { TelemetryModule } from './telemetry/telemetry.module';
 
 @Module({
@@ -25,8 +27,10 @@ import { TelemetryModule } from './telemetry/telemetry.module';
     }),
     AuthModule,
     DbModule,
+    GreenhousesModule,
     ControllersModule,
     TelemetryModule,
+    NotificationsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

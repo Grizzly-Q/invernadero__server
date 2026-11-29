@@ -21,6 +21,6 @@ import { HistoryService } from './history.service';
     MonitoringService,
     MonitoringTransport,
   ],
-  exports: [MonitoringService],
+  exports: [MonitoringService, TelemetryService],
 })
 export class TelemetryModule {}

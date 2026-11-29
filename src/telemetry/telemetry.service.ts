@@ -12,10 +12,42 @@ import { MeasurementEntity } from './entities/measurement.entity';
 import type { ReceiveTelemetryDto } from './dto/receive-telemetry.dto';
 import { validateSensorReading } from './validate-sensor-reading';
 
+/** Lectura persistente recién insertada en Medicion mediante POST /telemetry. */
+export interface PersistedReadingEvent {
+  sensorId: string;
+  controllerId: string;
+  greenhouseId: string;
+  type: SensorEntity['type'];
+  unit: string;
+  readingId: string;
+  value: number;
+  measuredAt: string | null;
+  receivedAt: string;
+}
+
+/** Firma de un consumidor interno que reacciona a nuevas mediciones persistidas. */
+export type PersistedReadingConsumer = (
+  event: PersistedReadingEvent,
+) => void | Promise<void>;
+
 /** Recibe lecturas persistentes únicamente para sensores del equipo autenticado. */
 @Injectable()
 export class TelemetryService {
+  // Consumidores internos (por ejemplo, evaluación de umbrales tras confirmar la transacción).
+  private readonly readingConsumers = new Set<PersistedReadingConsumer>();
+
   constructor(private readonly credentials: ControllerCredentialsService) {}
+
+  /**
+   * Suscribe un consumidor interno a las lecturas nuevas confirmadas en PostgreSQL.
+   * Excluye duplicados reintentados para no disparar evaluaciones repetidas.
+   */
+  subscribeReadings(consumer: PersistedReadingConsumer): () => void {
+    this.readingConsumers.add(consumer);
+    return () => {
+      this.readingConsumers.delete(consumer);
+    };
+  }
 
   /**
    * Guarda un lote en una transacción y reconoce reintentos con contenido idéntico.
@@ -25,7 +57,7 @@ export class TelemetryService {
    * @throws ForbiddenException para sensores ajenos; ConflictException si un identificador se reutiliza con otro contenido.
    */
   async receive(identity: ControllerIdentity, dto: ReceiveTelemetryDto) {
-    return this.credentials.withController(
+    const { summary, insertedEvents } = await this.credentials.withController(
       identity,
       async (controller, manager) => {
         const keys = dto.readings.map(
@@ -92,13 +124,42 @@ export class TelemetryService {
           { id: In(ids), controllerId: controller.id },
           { connectionStatus: 'Conectado' },
         );
+        const receivedAt = new Date().toISOString();
+        const insertedEvents: PersistedReadingEvent[] = pending.map((item) => {
+          const sensor = byId.get(item.sensorId)!;
+          return {
+            sensorId: item.sensorId,
+            controllerId: controller.id,
+            greenhouseId: controller.greenhouseId,
+            type: sensor.type,
+            unit: sensor.unit,
+            readingId: item.readingId,
+            value: Number(item.value),
+            measuredAt: item.measuredAt?.toISOString() ?? null,
+            receivedAt,
+          };
+        });
         return {
-          controllerId: controller.id,
-          received: prepared.length,
-          inserted: pending.length,
-          duplicates: prepared.length - pending.length,
+          summary: {
+            controllerId: controller.id,
+            received: prepared.length,
+            inserted: pending.length,
+            duplicates: prepared.length - pending.length,
+          },
+          insertedEvents,
         };
       },
     );
+    // Notifica solo después de confirmar la transacción para nunca evaluar lecturas revertidas.
+    if (insertedEvents.length && this.readingConsumers.size > 0) {
+      for (const event of insertedEvents) {
+        for (const consumer of this.readingConsumers) {
+          void Promise.resolve()
+            .then(() => consumer(event))
+            .catch(() => undefined);
+        }
+      }
+    }
+    return summary;
   }
 }

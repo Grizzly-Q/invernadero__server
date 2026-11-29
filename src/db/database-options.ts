@@ -6,6 +6,8 @@ import { ControllerCredentialEntity } from '../controllers/entities/controller-c
 import { UserSessionEntity } from '../auth/entities/user-session.entity';
 import { SensorEntity } from '../telemetry/entities/sensor.entity';
 import { MeasurementEntity } from '../telemetry/entities/measurement.entity';
+import { NotificationEntity } from '../notifications/entities/notification.entity';
+import { SensorLimitEntity } from '../notifications/entities/sensor-limit.entity';
 import { GreenhouseEntity } from './entities/greenhouse.entity';
 
 /**
@@ -28,6 +30,8 @@ export function databaseOptions(
       UserEntity,
       SensorEntity,
       MeasurementEntity,
+      SensorLimitEntity,
+      NotificationEntity,
     ],
     migrations: [join(__dirname, 'migrations', '*{.js,.ts}')],
     migrationsTableName: 'typeorm_migrations',
