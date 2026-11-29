@@ -131,7 +131,7 @@ La implementación comparte memoria dentro de una única instancia. La configura
 
 El proxy debe reenviar upgrades de `/controllers/socket` y `/socket.io/`. El `sleepAfter` actual del contenedor es diez minutos: mantener el tráfico HTTP normal del ESP32, sin asumir que los pings WebSocket renuevan actividad del contenedor. Los reinicios pierden concesiones temporales; conservan cuentas, sesiones y pertenencias; el firmware vuelve al modo normal por su plazo local y los usuarios pueden renovar su acceso y volver a solicitar el monitoreo sin rehacer asociaciones humanas.
 
-No se aplicaron nuevas migraciones ni se activaron equipos reales. Las clases de transporte no sustituyen la autenticación HTTP existente y no reciben actuadores ni órdenes de riego.
+No se aplicaron nuevas migraciones ni se activaron equipos reales. Las clases de transporte no sustituyen la autenticación HTTP existente. El mismo canal admite ahora la [prueba manual de bomba](../../../docs/prueba-bomba.md), autorizada mediante HTTP para administradores y limitada a tres segundos por el firmware; no implementa riego automático.
 
 ## Verificación
 
@@ -153,3 +153,19 @@ React usa el mismo namespace Socket.IO /monitoring y el path /socket.io, con JWT
 El frontend obtiene sensores mediante GET /greenhouses/:id/sensors como ADMIN u OPERATOR, inicia por acción explícita y renueva cada 20 segundos. Al desconectarse, ocultarse la página, cerrar sesión o rotar su acceso, cierra la conexión y solicita un nuevo inicio explícito. No se almacenan tokens en URLs ni en el estado público de React. La salida de una persona no finaliza el flujo de otros espectadores; stop y las concesiones mantienen su semántica existente.
 
 Las pruebas de monitoring-web.e2e-spec.ts abren WebSockets Socket.IO reales con identidad simulada para verificar orígenes permitidos y ajenos, clientes nativos y la exigencia independiente de autenticación. Las pruebas de origen no requieren PostgreSQL y no verifican la lectura física de sensores.
+# Suscripción interna para reglas
+
+Un servicio NestJS puede importar `TelemetryModule` e inyectar `MonitoringService`. Tras resolver y verificar que el sensor pertenece al controlador, puede llamar:
+
+```ts
+const cancelar = monitoring.subscribeReadings(sensorId, controllerId, (lectura) => {
+  // Evaluar aquí las reglas activas de lectura.sensorId y lectura.value.
+}, 1000);
+
+// Al desactivar la regla o destruir el servicio:
+cancelar();
+```
+
+Los identificadores son cadenas bigint; el intervalo opcional va de 1000 a 10000 ms. La lectura incluye invernadero, sensor, controlador, tipo, unidad, valor, fechas e identidad de la muestra. El servicio mantiene el interés sin un usuario conectado y comparte el flujo con otros interesados. Al desconectarse el equipo no hay lecturas; el interés se reactiva cuando vuelve a conectarse. Al reiniciar el servidor, el servicio de reglas debe recuperar sus reglas activas y suscribirse nuevamente.
+
+Las muestras rápidas no se guardan en `Medicion`. La entrega es en memoria, sin cola ni garantía; los errores del callback se aíslan y no se reintentan. El consumidor debe evitar trabajo lento, controlar errores, concurrencia y duplicados, y cancelar suscripciones cuando dejen de usarse. La existencia de una suscripción no confirma que el sensor esté conectado ni que el equipo haya aceptado la orden.

@@ -35,3 +35,10 @@ La consulta de diagnóstico usa `DataSource.query()`. Registro y login utilizan 
 Las migraciones se preparan en código y se ejecutan explícitamente; iniciar la API no modifica el esquema. Consultar el impacto y la reversión en la [guía de migraciones](migrations/README.md). La migración `1792771200009-RolesPorInvernadero` traslada los permisos a UsuarioInvernadero. El rol anterior se archiva únicamente para reversión y ya no autoriza operaciones. El aprovisionamiento ESP32 y la recepción de telemetría conservan sus relaciones existentes.
 
 [Configuración del entorno](../config/README.md) · [Usuarios](../users/README.md) · [Volver al README principal](../../README.md).
+# Entidades de riego
+
+TypeORM registra `IrrigationConfigurationEntity`, `IrrigationExecutionEntity` e `IrrigationScheduleEntity` para mapear las tablas existentes de configuración, ejecución y horarios. Sus identificadores bigint y el porcentaje numeric se representan como cadenas. Los identificadores de otras tablas se exponen como columnas; estas entidades todavía no declaran relaciones TypeORM. Las restricciones y claves foráneas existentes en PostgreSQL se conservan.
+
+La pertenencia a invernaderos utiliza `GreenhouseMembershipEntity` para su inserción y sus consultas de autorización y listado. Los historiales de riego y mediciones aún utilizan consultas SQL para sus cálculos específicos de PostgreSQL.
+
+El mapeo no implementa el riego ni cambia el esquema: la sincronización automática está deshabilitada. La migración `1792771200012-AdmitirRiegoPorHumedad` agrega el tipo `Humedad`; debe aplicarse antes de utilizarlo. La base no define unidades para sus duraciones.

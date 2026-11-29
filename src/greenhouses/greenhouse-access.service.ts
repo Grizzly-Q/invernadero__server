@@ -1,6 +1,8 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 import { Role } from '../users/role.enum';
+import { GreenhouseMembershipEntity } from '../db/entities/greenhouse-membership.entity';
+import { UserEntity } from '../users/entities/user.entity';
 
 /** Comprueba la pertenencia persistente; nunca acepta un rol indicado por el cliente o el JWT. */
 @Injectable()
@@ -29,15 +31,19 @@ export class GreenhouseAccessService {
     roles: Role[] = [Role.ADMIN, Role.OPERATOR],
     manager?: EntityManager,
   ): Promise<Role> {
-    const rows = await (manager ?? this.source).query<Array<{ role: Role }>>(
-      `SELECT m."rol_UsuarioInvernadero" AS role
-      FROM ${this.schema()}."UsuarioInvernadero" m
-      JOIN ${this.schema()}."Usuario" u ON u."idUsuario_Usuario" = m."idUsuario_UsuarioInvernadero"
-      WHERE u."uuid_Usuario" = $1 AND m."idInvernadero_UsuarioInvernadero" = $2${manager ? ' FOR SHARE OF m' : ''}`,
-      [userId, greenhouseId],
-    );
-    if (!rows[0] || !roles.includes(rows[0].role))
+    const query = (manager ?? this.source)
+      .getRepository(GreenhouseMembershipEntity)
+      .createQueryBuilder('m')
+      .innerJoin(UserEntity, 'u', 'u.databaseId = m.userId')
+      .select('m.role', 'role')
+      .where('u.id = :userId AND m.greenhouseId = :greenhouseId', {
+        userId,
+        greenhouseId,
+      });
+    if (manager) query.setLock('pessimistic_read', undefined, ['m']);
+    const row = await query.getRawOne<{ role: Role }>();
+    if (!row || !roles.includes(row.role))
       throw new ForbiddenException('No tienes permisos en este invernadero.');
-    return rows[0].role;
+    return row.role;
   }
 }

@@ -9,6 +9,7 @@ import { AuthService } from '../../auth/auth.service';
 import { ControllerCredentialsService } from '../../controllers/controller-credentials.service';
 import type { ControllerIdentity } from '../../controllers/controller.types';
 import { SensorEntity } from '../entities/sensor.entity';
+import { isDatabaseId } from '../../db/database-id';
 import { validateSensorReading } from '../validate-sensor-reading';
 import { LiveSessionRegistry } from './live-session-registry';
 import type { DeviceCommand } from './live-session-registry';
@@ -20,12 +21,14 @@ import {
   StartMonitoringDto,
 } from './monitoring.dto';
 import { validateMessage } from './validate-message';
+import { PumpTest, type PumpCommand } from './pump-test';
+import { PumpAckDto } from './monitoring.dto';
 
 /** Canal de equipo identificado sin guardar su clave original. */
 interface Device {
   connectionId: string;
   identity: ControllerIdentity;
-  send: (command: DeviceCommand) => boolean;
+  send: (command: DeviceCommand | PumpCommand) => boolean;
   close: () => void;
 }
 
@@ -73,6 +76,20 @@ export class MonitoringService {
   // Suscriptores internos del servidor (ej. motor de notificaciones) que escuchan lecturas rápidas.
   private readonly readingConsumers = new Set<LiveReadingConsumer>();
   private sweeping = false;
+  private readonly pump = new PumpTest();
+
+  /** Revalida la credencial vigente antes de enviar una prueba o apagado al canal conectado. */
+  async pumpCommand(id: string, stop: boolean) {
+    const device = this.devices.get(id);
+    if (!device)
+      throw new ServiceUnavailableException('El ESP32 no está conectado.');
+    await this.credentials.verifyIdentity(device.identity);
+    if (this.devices.get(id) !== device)
+      throw new ServiceUnavailableException(
+        'La conexión cambió; vuelva a consultar el equipo.',
+      );
+    return this.pump.request(id, stop, device.send);
+  }
   readonly sessions = new LiveSessionRegistry(
     (id, command) => this.devices.get(id)?.send(command) ?? false,
     (id, state) => this.viewers.get(id)?.emit('monitoring.state', state),
@@ -118,6 +135,9 @@ export class MonitoringService {
     }
     const connectionId = randomUUID();
     this.devices.set(identity.id, { connectionId, identity, send, close });
+    for (const [id, subscription] of this.internalSubscriptions)
+      if (subscription.controllerId === identity.id)
+        this.restoreInternalSubscription(id, subscription);
     return connectionId;
   }
 
@@ -125,6 +145,7 @@ export class MonitoringService {
   removeDevice(controllerId: string, connectionId: string): void {
     if (this.devices.get(controllerId)?.connectionId !== connectionId) return;
     this.sessions.removeDevice(controllerId);
+    this.pump.disconnect(controllerId);
     this.devices.delete(controllerId);
   }
 
@@ -260,6 +281,16 @@ export class MonitoringService {
     await this.credentials.verifyIdentity(device.identity);
     if (!payload || typeof payload !== 'object' || Array.isArray(payload))
       throw new BadRequestException('Mensaje inválido.');
+    if ((payload as { type?: unknown }).type === 'pump.ack') {
+      const ack = validateMessage(PumpAckDto, payload);
+      this.pump.acknowledge(
+        controllerId,
+        ack.requestId,
+        ack.accepted,
+        ack.state,
+      );
+      return;
+    }
     if ((payload as { type?: unknown }).type === 'monitoring.ack') {
       const ack = validateMessage(MonitoringAckDto, payload);
       this.sessions.acknowledge(
@@ -321,6 +352,21 @@ export class MonitoringService {
     }
     await Promise.all(
       viewers.map(async (viewerId) => {
+        const internal = this.internalSubscriptions.get(viewerId);
+        if (internal) {
+          if (
+            internal.controllerId !== controllerId ||
+            internal.sensorId !== dto.sensorId ||
+            !this.sessions.watching(viewerId, dto.sensorId)
+          )
+            return;
+          void Promise.resolve()
+            .then(() => internal.callback(event))
+            .catch(() => {
+              // El fallo de un consumidor no interrumpe las demás entregas.
+            });
+          return;
+        }
         try {
           await this.authorize(viewerId, dto.sensorId);
           if (this.sessions.watching(viewerId, dto.sensorId))
@@ -376,6 +422,7 @@ export class MonitoringService {
 
   /** Detiene órdenes y libera conexiones al apagar la aplicación. */
   close(): void {
+    this.internalSubscriptions.clear();
     this.sessions.close();
     this.readingConsumers.clear();
     for (const [id] of [...this.viewers]) this.disconnectViewer(id);

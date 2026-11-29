@@ -18,11 +18,27 @@ import {
   GreenhouseStatusDto,
 } from './greenhouse.dto';
 import { GreenhousesService } from './greenhouses.service';
+import { IrrigationHistoryQueryDto } from './irrigation-history.dto';
+import { IrrigationHistoryService } from './irrigation-history.service';
 
 /** Rutas humanas autenticadas; cada consulta comprueba la pertenencia en PostgreSQL. */
 @Controller('greenhouses')
 export class GreenhousesController {
-  constructor(private readonly greenhouses: GreenhousesService) {}
+  constructor(
+    private readonly greenhouses: GreenhousesService,
+    private readonly irrigationHistory: IrrigationHistoryService,
+  ) {}
+
+  /** Consulta riegos del invernadero con fechas inclusivas, modo y paginación opcionales. */
+  @Get(':id/irrigation-history')
+  @Header('Cache-Control', 'no-store')
+  irrigationHistoryList(
+    @CurrentUser() user: PublicUser,
+    @Param('id', DatabaseIdPipe) id: string,
+    @Query() query: IrrigationHistoryQueryDto,
+  ) {
+    return this.irrigationHistory.list(user.id, id, query);
+  }
 
   /** Crea un invernadero y asigna ADMIN al creador; responde 201 y no acepta roles ni propietarios externos. */
   @Post()

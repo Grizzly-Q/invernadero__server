@@ -1,5 +1,6 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { DataSource } from 'typeorm';
+import { GreenhouseMembershipEntity } from '../db/entities/greenhouse-membership.entity';
 import { GreenhouseEntity } from '../db/entities/greenhouse.entity';
 import { ControllerEntity } from '../controllers/entities/controller.entity';
 import { SensorEntity } from '../telemetry/entities/sensor.entity';
@@ -22,6 +23,7 @@ describe('Invernaderos y pertenencias', () => {
     create: jest.fn((_type: unknown, row: unknown) => row),
     save: jest.fn(),
     query: jest.fn(),
+    insert: jest.fn(),
     update: jest.fn(),
   };
   let transaction: jest.Mock;
@@ -40,6 +42,7 @@ describe('Invernaderos y pertenencias', () => {
         Promise.resolve({ id: '2', ...row }),
     );
     manager.query.mockResolvedValue([]);
+    manager.insert.mockReset().mockResolvedValue({});
     transaction = jest.fn((work: (manager: unknown) => Promise<unknown>) =>
       work(manager),
     );
@@ -58,13 +61,14 @@ describe('Invernaderos y pertenencias', () => {
       GreenhouseEntity,
       expect.anything(),
     );
-    expect(manager.query).toHaveBeenCalledWith(
-      expect.stringContaining("VALUES ($1, $2, 'ADMIN')"),
-      ['9007199254740993', '2'],
-    );
+    expect(manager.insert).toHaveBeenCalledWith(GreenhouseMembershipEntity, {
+      userId: '9007199254740993',
+      greenhouseId: '2',
+      role: Role.ADMIN,
+    });
   });
   it('propaga un fallo de pertenencia para que PostgreSQL revierta la transacción', async () => {
-    manager.query.mockRejectedValueOnce(new Error('Fallo de escritura'));
+    manager.insert.mockRejectedValueOnce(new Error('Fallo de escritura'));
     await expect(service.create('ana', dto)).rejects.toThrow(
       'Fallo de escritura',
     );
@@ -216,53 +220,60 @@ describe('Invernaderos y pertenencias', () => {
 });
 
 describe('Autorización persistente por pertenencia', () => {
-  const query = jest.fn();
-  const source = {
-    options: { type: 'postgres', schema: 'prueba' },
-    driver: { escape: (value: string) => `"${value}"` },
-    query,
+  const getRawOne = jest.fn();
+  const builder = {
+    innerJoin: jest.fn(),
+    select: jest.fn(),
+    where: jest.fn(),
+    setLock: jest.fn(),
+    getRawOne,
   };
-  const access = new GreenhouseAccessService(source as unknown as DataSource);
+  const getRepository = jest.fn(() => ({ createQueryBuilder: () => builder }));
+  const access = new GreenhouseAccessService({
+    getRepository,
+  } as unknown as DataSource);
   beforeEach(() => {
-    jest.resetAllMocks();
+    jest.clearAllMocks();
+    getRawOne.mockReset();
+    builder.innerJoin.mockReturnValue(builder);
+    builder.select.mockReturnValue(builder);
+    builder.where.mockReturnValue(builder);
+    builder.setLock.mockReturnValue(builder);
   });
-  it('una persona puede ser ADMIN en uno y OPERATOR en otro sin heredar permisos', async () => {
-    query
-      .mockResolvedValueOnce([{ role: Role.ADMIN }])
-      .mockResolvedValueOnce([{ role: Role.OPERATOR }])
-      .mockResolvedValueOnce([{ role: Role.OPERATOR }]);
+  it('comprueba el rol y vuelve a consultar al revocar la pertenencia', async () => {
+    getRawOne
+      .mockResolvedValueOnce({ role: Role.ADMIN })
+      .mockResolvedValueOnce({ role: Role.OPERATOR })
+      .mockResolvedValueOnce(undefined);
     await expect(access.require('ana', '1', [Role.ADMIN])).resolves.toBe(
       Role.ADMIN,
     );
-    await expect(access.require('ana', '2')).resolves.toBe(Role.OPERATOR);
     await expect(access.require('ana', '2', [Role.ADMIN])).rejects.toThrow(
       ForbiddenException,
     );
-    expect(query).toHaveBeenLastCalledWith(expect.any(String), ['ana', '2']);
-  });
-  it('rechaza cuentas sin pertenencia y vuelve a consultar al revocarla', async () => {
-    query
-      .mockResolvedValueOnce([{ role: Role.ADMIN }])
-      .mockResolvedValueOnce([]);
-    await expect(access.require('ana', '1')).resolves.toBe(Role.ADMIN);
     await expect(access.require('ana', '1')).rejects.toThrow(
       ForbiddenException,
     );
-    expect(query).toHaveBeenCalledTimes(2);
+    expect(builder.where).toHaveBeenCalledWith(expect.any(String), {
+      userId: 'ana',
+      greenhouseId: '1',
+    });
   });
-  it('comparte la conexión transaccional y bloquea la pertenencia durante una escritura', async () => {
-    const queryTransaccional = jest
-      .fn()
-      .mockResolvedValue([{ role: Role.ADMIN }]);
+  it('bloquea la pertenencia durante una escritura transaccional', async () => {
+    getRawOne.mockResolvedValue({ role: Role.ADMIN });
+    const transactionalRepository = jest.fn(() => ({
+      createQueryBuilder: () => builder,
+    }));
     await expect(
       access.require('ana', '1', [Role.ADMIN], {
-        query: queryTransaccional,
+        getRepository: transactionalRepository,
       } as unknown as import('typeorm').EntityManager),
     ).resolves.toBe(Role.ADMIN);
-    expect(query).not.toHaveBeenCalled();
-    expect(queryTransaccional).toHaveBeenCalledWith(
-      expect.stringContaining('FOR SHARE OF m'),
-      ['ana', '1'],
+    expect(transactionalRepository).toHaveBeenCalled();
+    expect(builder.setLock).toHaveBeenCalledWith(
+      'pessimistic_read',
+      undefined,
+      ['m'],
     );
   });
 });

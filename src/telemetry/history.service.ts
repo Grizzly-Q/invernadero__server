@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import type { PublicUser } from '../users/user.types';
+import { MeasurementEntity } from './entities/measurement.entity';
 import { MonitoringAccessService } from './monitoring/monitoring-access.service';
 import type { HistoryQueryDto } from './dto/history-query.dto';
 
@@ -42,45 +43,66 @@ export class HistoryService {
     const sensor = await this.access.sensor(user, sensorId);
     if (this.source.options.type !== 'postgres')
       throw new Error('El historial requiere PostgreSQL.');
-    const table = `${this.source.driver.escape(this.source.options.schema ?? 'public')}."Medicion"`;
-    // La fecha de recepción permite consultar lecturas tomadas sin reloj sincronizado.
-    const time = 'COALESCE("medidoEn_Medicion", "recibidoEn_Medicion")';
-    const where = `"idSensor_Medicion" = $1 AND ${time} >= $2 AND ${time} < $3`;
-    const parameters = [sensorId, range.from, range.to];
+    // La fecha de recepci�n permite consultar lecturas tomadas sin reloj sincronizado.
+    const time = 'COALESCE(m.measuredAt, m.receivedAt)';
     return this.source.transaction('REPEATABLE READ', async (manager) => {
-      const [summary] = await manager.query<
-        Array<{
+      const base = manager
+        .getRepository(MeasurementEntity)
+        .createQueryBuilder('m')
+        .where('m.sensorId = :sensorId', { sensorId })
+        .andWhere(`${time} >= :from AND ${time} < :to`, {
+          from: range.from,
+          to: range.to,
+        });
+      const summary = await base
+        .clone()
+        .select('COUNT(*)::text', 'count')
+        .addSelect('MIN(m.value)::float8', 'minimum')
+        .addSelect('MAX(m.value)::float8', 'maximum')
+        .addSelect('AVG(m.value)::float8', 'average')
+        .getRawOne<{
           count: string;
           minimum: number | null;
           maximum: number | null;
           average: number | null;
-        }>
-      >(
-        `SELECT COUNT(*)::text AS count, MIN(valor)::float8 AS minimum,
-         MAX(valor)::float8 AS maximum, AVG(valor)::float8 AS average FROM ${table} WHERE ${where}`,
-        parameters,
-      );
+        }>();
+      if (!summary)
+        throw new Error('No se pudo calcular el resumen de mediciones.');
       const grouped = query.groupBy === 'hour';
       const bucket = `date_trunc('hour', ${time}, 'UTC')`;
-      const [total] = grouped
-        ? await manager.query<Array<{ count: string }>>(
-            `SELECT COUNT(DISTINCT ${bucket})::text AS count FROM ${table} WHERE ${where}`,
-            parameters,
-          )
-        : [summary];
-      const selection = grouped
-        ? `${bucket} AS "bucketStart", COUNT(*)::text AS count, MIN(valor)::float8 AS minimum,
-           MAX(valor)::float8 AS maximum, AVG(valor)::float8 AS average`
-        : `"idMedicion_Medicion"::text AS id, "idLectura_Medicion" AS "readingId",
-           valor::float8 AS value, "medidoEn_Medicion" AS "measuredAt",
-           "recibidoEn_Medicion" AS "receivedAt", ${time} AS "timestamp"`;
-      const order = grouped
-        ? `GROUP BY ${bucket} ORDER BY ${bucket}`
-        : `ORDER BY ${time}, "idMedicion_Medicion"`;
-      const items: unknown[] = await manager.query(
-        `SELECT ${selection} FROM ${table} WHERE ${where} ${order} LIMIT $4 OFFSET $5`,
-        [...parameters, query.limit, (query.page - 1) * query.limit],
-      );
+      const total = grouped
+        ? await base
+            .clone()
+            .select(`COUNT(DISTINCT ${bucket})::text`, 'count')
+            .getRawOne<{ count: string }>()
+        : summary;
+      if (!total)
+        throw new Error('No se pudo contar el historial de mediciones.');
+      const page = base.clone();
+      if (grouped) {
+        page
+          .select(bucket, 'bucketStart')
+          .addSelect('COUNT(*)::text', 'count')
+          .addSelect('MIN(m.value)::float8', 'minimum')
+          .addSelect('MAX(m.value)::float8', 'maximum')
+          .addSelect('AVG(m.value)::float8', 'average')
+          .groupBy(bucket)
+          .orderBy(bucket, 'ASC');
+      } else {
+        page
+          .select('CAST(m.id AS text)', 'id')
+          .addSelect('m.readingId', 'readingId')
+          .addSelect('CAST(m.value AS double precision)', 'value')
+          .addSelect('m.measuredAt', 'measuredAt')
+          .addSelect('m.receivedAt', 'receivedAt')
+          .addSelect(time, 'timestamp')
+          .orderBy(time, 'ASC')
+          .addOrderBy('m.id', 'ASC');
+      }
+      const items: unknown[] = await page
+        .limit(query.limit)
+        .offset((query.page - 1) * query.limit)
+        .getRawMany();
       return {
         sensor: {
           id: sensor.id,

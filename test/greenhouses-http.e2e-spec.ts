@@ -59,6 +59,26 @@ describe('Invernaderos HTTP y aislamiento', () => {
   const controllers = { create: jest.fn(), list: jest.fn() };
   const sensors = { change: jest.fn() };
   const credentials = { issue: jest.fn() };
+  const queryBuilder = (membershipData: Map<string, Role>, entity: unknown) => {
+    let parameters: Record<string, string> = {};
+    const builder = {
+      innerJoin: () => builder,
+      select: () => builder,
+      where: (_sql: string, values: Record<string, string>) => { parameters = values; return builder; },
+      andWhere: (_sql: string, values: Record<string, string>) => { parameters = { ...parameters, ...values }; return builder; },
+      setLock: () => builder,
+      orderBy: () => builder,
+      limit: () => builder,
+      getRawOne: () => {
+        const role = membershipData.get(`${parameters.userId}:${parameters.greenhouseId}`);
+        return Promise.resolve(role ? { role } : undefined);
+      },
+      getRawMany: () => Promise.resolve(entity === GreenhouseEntity
+        ? [...houses.values()].filter((house) => membershipData.has(`${parameters.userId}:${house.id}`)).map((house) => ({ ...house, role: membershipData.get(`${parameters.userId}:${house.id}`) }))
+        : []),
+    };
+    return builder;
+  };
   const source = {
     options: { type: 'postgres', schema: 'prueba' },
     driver: { escape: (value: string) => `"${value}"` },
@@ -78,6 +98,7 @@ describe('Invernaderos HTTP y aislamiento', () => {
       );
     }),
     getRepository: (entity: unknown) => ({
+      createQueryBuilder: () => queryBuilder(memberships, entity),
       findOneBy: ({
         id,
         greenhouseId,
@@ -110,6 +131,12 @@ describe('Invernaderos HTTP y aislamiento', () => {
       const pendingMemberships = new Map(memberships);
       let pendingEquipment = equipment ? { ...equipment } : null;
       const result = await work({
+        getRepository: (entity: unknown) => ({ createQueryBuilder: () => queryBuilder(pendingMemberships, entity) }),
+        insert: (_entity: unknown, row: { userId: string; greenhouseId: string; role: Role }) => {
+          if (failMembership) return Promise.reject(new Error('Fallo simulado de pertenencia'));
+          pendingMemberships.set(`${row.userId}:${row.greenhouseId}`, row.role);
+          return Promise.resolve({});
+        },
         findOne: (
           entity: unknown,
           { where }: { where: { id?: string; greenhouseId?: string } },

@@ -27,6 +27,7 @@ El middleware CORS permite el proyecto React servido desde `http://localhost:517
 - [Telemetría](src/telemetry/README.md).
 - [Monitoreo en vivo y protocolo ESP32/Android](src/telemetry/monitoring/README.md).
 - [Base de datos](src/db/README.md).
+- [Despliegue local con Docker y Cloudflare](docs/despliegue-local.md).
 - [Migraciones e historial de cambios](src/db/migrations/README.md).
 
 ## Verificación

@@ -2,6 +2,7 @@ import {
   Equals,
   IsBoolean,
   IsInt,
+  IsIn,
   IsOptional,
   IsUUID,
   Max,
@@ -10,6 +11,21 @@ import {
 } from 'class-validator';
 import { IsDatabaseId } from '../../db/database-id';
 import { SensorReadingDto } from '../dto/receive-telemetry.dto';
+
+/** Confirma la salida aplicada por el firmware; no certifica caudal ni funcionamiento eléctrico. */
+export class PumpAckDto {
+  @Equals('pump.ack')
+  type!: 'pump.ack';
+
+  @IsUUID('4')
+  requestId!: string;
+
+  @IsBoolean()
+  accepted!: boolean;
+
+  @IsIn(['on', 'off', 'rejected'])
+  state!: string;
+}
 
 /** Petición del usuario; la duración de la concesión la fija el servidor. */
 export class StartMonitoringDto {

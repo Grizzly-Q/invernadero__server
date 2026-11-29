@@ -1,5 +1,7 @@
 # Historial de cambios de PostgreSQL
 
+La migración `1792771200012-AdmitirRiegoPorHumedad` agrega el tipo `Humedad`, sin intervalo, y conserva `Intervalo` y `Horario`. No activa el riego ni modifica registros. Su reversión se rechaza si existen configuraciones de tipo `Humedad`.
+
 Las migraciones son la única vía prevista para cambiar el esquema. Nest y la CLI comparten [database-options.ts](../database-options.ts), con `synchronize: false`, `migrationsRun: false` y transacción `all`. Iniciar la API no modifica tablas.
 
 ## Punto de partida
