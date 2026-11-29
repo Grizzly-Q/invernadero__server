@@ -131,7 +131,7 @@ La implementación comparte memoria dentro de una única instancia. La configura
 
 El proxy debe reenviar upgrades de `/controllers/socket` y `/socket.io/`. El `sleepAfter` actual del contenedor es diez minutos: mantener el tráfico HTTP normal del ESP32, sin asumir que los pings WebSocket renuevan actividad del contenedor. Los reinicios pierden concesiones temporales; conservan cuentas, sesiones y pertenencias; el firmware vuelve al modo normal por su plazo local y los usuarios pueden renovar su acceso y volver a solicitar el monitoreo sin rehacer asociaciones humanas.
 
-No se aplicaron nuevas migraciones ni se activaron equipos reales. Las clases de transporte no sustituyen la autenticación HTTP existente y no reciben actuadores ni órdenes de riego.
+No se aplicaron nuevas migraciones ni se activaron equipos reales. Las clases de transporte no sustituyen la autenticación HTTP existente. El mismo canal admite ahora la [prueba manual de bomba](../../../docs/prueba-bomba.md), autorizada mediante HTTP para administradores y limitada a tres segundos por el firmware; no implementa riego automático.
 
 ## Verificación
 

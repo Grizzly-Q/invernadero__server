@@ -9,11 +9,12 @@ import { TelemetryController } from './telemetry.controller';
 import { TelemetryService } from './telemetry.service';
 import { HistoryController } from './history.controller';
 import { HistoryService } from './history.service';
+import { PumpController } from './pump.controller';
 
-/** Agrupa el historial de mediciones y el monitoreo en vivo con sus respectivas autorizaciones. */
+/** Agrupa historial, monitoreo y prueba manual de bomba con sus respectivas autorizaciones. */
 @Module({
   imports: [AuthModule, ControllersModule, GreenhousesModule],
-  controllers: [TelemetryController, HistoryController],
+  controllers: [TelemetryController, HistoryController, PumpController],
   providers: [
     TelemetryService,
     HistoryService,

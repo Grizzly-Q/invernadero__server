@@ -1,6 +1,11 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "invernadero-api",
+  // Acceso público reactivado; las vistas previas permanecen deshabilitadas.
+  "workers_dev": true,
+  "preview_urls": false,
+  // Conserva los registros de arranque para diagnosticar fallos del contenedor.
+  "observability": { "enabled": true },
   "main": "cloudflare/worker.ts",
   "compatibility_date": "2026-10-23",
   "containers": [

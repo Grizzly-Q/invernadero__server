@@ -21,12 +21,14 @@ import {
   StartMonitoringDto,
 } from './monitoring.dto';
 import { validateMessage } from './validate-message';
+import { PumpTest, type PumpCommand } from './pump-test';
+import { PumpAckDto } from './monitoring.dto';
 
 /** Canal de equipo identificado sin guardar su clave original. */
 interface Device {
   connectionId: string;
   identity: ControllerIdentity;
-  send: (command: DeviceCommand) => boolean;
+  send: (command: DeviceCommand | PumpCommand) => boolean;
   close: () => void;
 }
 
@@ -69,7 +71,20 @@ export class MonitoringService {
     InternalSubscription
   >();
   private sweeping = false;
+  private readonly pump = new PumpTest();
 
+  /** Revalida la credencial vigente antes de enviar una prueba o apagado al canal conectado. */
+  async pumpCommand(id: string, stop: boolean) {
+    const device = this.devices.get(id);
+    if (!device)
+      throw new ServiceUnavailableException('El ESP32 no está conectado.');
+    await this.credentials.verifyIdentity(device.identity);
+    if (this.devices.get(id) !== device)
+      throw new ServiceUnavailableException(
+        'La conexión cambió; vuelva a consultar el equipo.',
+      );
+    return this.pump.request(id, stop, device.send);
+  }
   readonly sessions = new LiveSessionRegistry(
     (id, command) => this.devices.get(id)?.send(command) ?? false,
     (id, state) => this.viewers.get(id)?.emit('monitoring.state', state),
@@ -171,6 +186,7 @@ export class MonitoringService {
   removeDevice(controllerId: string, connectionId: string): void {
     if (this.devices.get(controllerId)?.connectionId !== connectionId) return;
     this.sessions.removeDevice(controllerId);
+    this.pump.disconnect(controllerId);
     this.devices.delete(controllerId);
   }
 
@@ -255,6 +271,16 @@ export class MonitoringService {
     await this.credentials.verifyIdentity(device.identity);
     if (!payload || typeof payload !== 'object' || Array.isArray(payload))
       throw new BadRequestException('Mensaje inválido.');
+    if ((payload as { type?: unknown }).type === 'pump.ack') {
+      const ack = validateMessage(PumpAckDto, payload);
+      this.pump.acknowledge(
+        controllerId,
+        ack.requestId,
+        ack.accepted,
+        ack.state,
+      );
+      return;
+    }
     if ((payload as { type?: unknown }).type === 'monitoring.ack') {
       const ack = validateMessage(MonitoringAckDto, payload);
       this.sessions.acknowledge(
