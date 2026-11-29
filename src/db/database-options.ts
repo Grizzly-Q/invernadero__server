@@ -10,8 +10,6 @@ import { NotificationEntity } from '../notifications/entities/notification.entit
 import { SensorLimitEntity } from '../notifications/entities/sensor-limit.entity';
 import { GreenhouseEntity } from './entities/greenhouse.entity';
 import { GreenhouseMembershipEntity } from './entities/greenhouse-membership.entity';
-import { SensorLimitEntity } from '../telemetry/entities/sensor-limit.entity';
-import { NotificationEntity } from '../telemetry/entities/notification.entity';
 import { IrrigationConfigurationEntity } from '../greenhouses/entities/irrigation-configuration.entity';
 import { IrrigationExecutionEntity } from '../greenhouses/entities/irrigation-execution.entity';
 import { IrrigationScheduleEntity } from '../greenhouses/entities/irrigation-schedule.entity';

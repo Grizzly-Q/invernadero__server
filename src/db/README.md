@@ -37,6 +37,8 @@ Las migraciones se preparan en código y se ejecutan explícitamente; iniciar la
 [Configuración del entorno](../config/README.md) · [Usuarios](../users/README.md) · [Volver al README principal](../../README.md).
 # Entidades de riego
 
+La configuración automática de esta versión se documenta en [riego automático](../../docs/contratos-api/riego-automatico.md). Requiere la migración 14; el primer registro de cada invernadero es su bloque editable. El rearme y la última fecha procesada persisten para evitar repetir un ciclo al reiniciar. No se activan reglas ni se eligen umbrales por defecto.
+
 TypeORM registra `IrrigationConfigurationEntity`, `IrrigationExecutionEntity` e `IrrigationScheduleEntity` para mapear las tablas existentes de configuración, ejecución y horarios. Sus identificadores bigint y el porcentaje numeric se representan como cadenas. Los identificadores de otras tablas se exponen como columnas; estas entidades todavía no declaran relaciones TypeORM. Las restricciones y claves foráneas existentes en PostgreSQL se conservan.
 
 La pertenencia a invernaderos utiliza `GreenhouseMembershipEntity` para su inserción y sus consultas de autorización y listado. Los historiales de riego y mediciones aún utilizan consultas SQL para sus cálculos específicos de PostgreSQL.

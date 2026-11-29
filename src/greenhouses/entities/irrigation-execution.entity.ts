@@ -13,11 +13,11 @@ import { Check, Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 @Check('CK_EjecucionRiego_Modo', `"modoEjecucion" IN ('Manual', 'Automatico')`)
 @Check(
   'CK_EjecucionRiego_Estado',
-  `"estadoRiego" IN ('EnEjecucion', 'Finalizado', 'Cancelado')`,
+  `"estadoRiego" IN ('Solicitado', 'EnEjecucion', 'Desconocido', 'Rechazado', 'Finalizado', 'Cancelado')`,
 )
 @Check(
   'CK_EjecucionRiego_Fechas',
-  `("estadoRiego" = 'EnEjecucion' AND "fechaHoraFin" IS NULL) OR ("estadoRiego" IN ('Finalizado', 'Cancelado') AND "fechaHoraFin" IS NOT NULL AND "fechaHoraFin" >= "fechaHoraInicio")`,
+  `("estadoRiego" IN ('Solicitado', 'EnEjecucion', 'Desconocido') AND "fechaHoraFin" IS NULL) OR ("estadoRiego" IN ('Rechazado', 'Finalizado', 'Cancelado') AND "fechaHoraFin" IS NOT NULL AND "fechaHoraFin" >= "fechaHoraInicio")`,
 )
 @Check(
   'CK_EjecucionRiego_Origen',
@@ -59,7 +59,7 @@ export class IrrigationExecutionEntity {
   })
   endedAt!: Date | null;
 
-  /** Duración prevista en la unidad definida por quien registre la ejecución. */
+  /** Duración prevista: minutos para operaciones manuales nuevas; los registros históricos conservan su unidad original. */
   @Column({ name: 'duracionProgramada', type: 'integer', nullable: true })
   scheduledDuration!: number | null;
 
@@ -72,5 +72,20 @@ export class IrrigationExecutionEntity {
     length: 15,
     default: 'EnEjecucion',
   })
-  status!: 'EnEjecucion' | 'Finalizado' | 'Cancelado';
+  status!:
+    | 'Solicitado'
+    | 'EnEjecucion'
+    | 'Desconocido'
+    | 'Rechazado'
+    | 'Finalizado'
+    | 'Cancelado';
+
+  /** Identidad idempotente del inicio manual; nula para registros históricos. */
+  @Column({
+    name: 'requestId_EjecucionRiego',
+    type: 'uuid',
+    nullable: true,
+    unique: true,
+  })
+  requestId!: string | null;
 }

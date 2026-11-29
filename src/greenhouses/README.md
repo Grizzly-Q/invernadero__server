@@ -61,7 +61,7 @@ Esta es una consulta de lectura, independiente de los permisos administrativos d
 Las pruebas unitarias y HTTP simulan la persistencia y cubren ADMIN, OPERATOR, cuentas ajenas, revocación de pertenencia, metadatos permitidos, ausencia de equipo y ausencia de sensores. No comprueban PostgreSQL real ni generan mediciones.
 # Historial de riegos
 
-`GET /greenhouses/:id/irrigation-history` consulta las ejecuciones persistidas del invernadero. Requiere JWT humano y pertenencia como ADMIN u OPERATOR; devuelve 403 si no hay pertenencia, incluso si el invernadero no existe. La consulta no acciona la bomba ni crea registros: el registro de riegos todavía debe implementarse.
+`GET /greenhouses/:id/irrigation-history` consulta las ejecuciones persistidas del invernadero. Requiere JWT humano y pertenencia como ADMIN u OPERATOR; devuelve 403 si no hay pertenencia, incluso si el invernadero no existe. La consulta no acciona la bomba ni crea registros. El nuevo [riego manual](../../docs/contratos-api/riego-manual.md) registra solicitudes y confirmaciones tras aplicar su migración y firmware.
 
 Ejemplo: `GET /greenhouses/1/irrigation-history?from=2026-01-01&to=2026-01-31&mode=Manual&page=1`.
 
@@ -69,6 +69,8 @@ Ejemplo: `GET /greenhouses/1/irrigation-history?from=2026-01-01&to=2026-01-31&mo
 - `mode` es opcional y acepta exactamente `Manual` o `Automatico`; si se omite, incluye ambos.
 - `page` comienza en 1 y llega hasta 10000; `limit` va de 1 a 500. Sus valores predeterminados son 1 y 10. El orden es por inicio descendente y, ante empate, por identificador descendente.
 
-La respuesta contiene `greenhouseId`, `filters`, `pagination` (page, limit, total como cadena y hasNext) e `items`. Cada elemento tiene `id` como cadena, `startedAt`, `endedAt`, `mode`, `status`, `durationSeconds` y `user`. Los estados previstos son `EnEjecucion`, `Finalizado` y `Cancelado`. La duración se calcula en segundos entre inicio y fin; es `null` mientras no exista fin. `user` contiene `id` (UUID) y `name` para riegos manuales, o `null` para automáticos.
+La respuesta contiene `greenhouseId`, `filters`, `pagination` (page, limit, total como cadena y hasNext) e `items`. Cada elemento tiene `id` como cadena, `startedAt`, `endedAt`, `mode`, `status`, `durationSeconds` y `user`. Los estados previstos son `Solicitado`, `EnEjecucion`, `Desconocido`, `Rechazado`, `Finalizado` y `Cancelado`. La duración se calcula en segundos entre inicio y fin; es `null` mientras no exista fin. `user` contiene `id` (UUID) y `name` para riegos manuales, o `null` para automáticos.
 
 Las fechas de `EjecucionRiego` son `timestamp without time zone`: se devuelven como texto sin zona ni conversión y los filtros comparan esos mismos valores de calendario. La zona de los datos existentes no está documentada; debe definirse para el futuro registro antes de interpretar estas horas como instantes concretos. Las páginas independientes pueden cambiar si se agregan ejecuciones.
+
+Los rechazados devuelven duración null. Las operaciones manuales nuevas usan UTC de recepción en el servidor; las fechas originales de registros anteriores no se convierten.

@@ -12,6 +12,32 @@ import {
 import { IsDatabaseId } from '../../db/database-id';
 import { SensorReadingDto } from '../dto/receive-telemetry.dto';
 
+/** Confirmación de aceptación de una orden manual; no certifica caudal. */
+export class ManualPumpAckDto {
+  @Equals('irrigation.ack')
+  type!: 'irrigation.ack';
+  @IsUUID('4')
+  requestId!: string;
+  @IsIn(['start', 'stop'])
+  action!: 'start' | 'stop';
+  @IsBoolean()
+  accepted!: boolean;
+
+  @IsOptional()
+  @IsIn(['finished', 'cancelled'])
+  reason?: 'finished' | 'cancelled';
+}
+
+/** Confirma el apagado manual o por temporizador, correlacionado con el inicio. */
+export class ManualPumpFinishedDto {
+  @Equals('irrigation.finished')
+  type!: 'irrigation.finished';
+  @IsUUID('4')
+  requestId!: string;
+  @IsIn(['finished', 'cancelled'])
+  reason!: 'finished' | 'cancelled';
+}
+
 /** Confirma la salida aplicada por el firmware; no certifica caudal ni funcionamiento eléctrico. */
 export class PumpAckDto {
   @Equals('pump.ack')

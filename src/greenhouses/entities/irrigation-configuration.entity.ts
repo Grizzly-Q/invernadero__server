@@ -58,11 +58,27 @@ export class IrrigationConfigurationEntity {
   @Column({ name: 'activa', type: 'boolean', default: false })
   active!: boolean;
 
-  /** La unidad no está definida en el esquema existente. */
+  /** Minutos en configuraciones Humedad de esta versión; se conserva la unidad histórica en otros tipos. */
   @Column({ name: 'duracionRiego', type: 'integer' })
   duration!: number;
 
   /** Solo se admite un intervalo positivo para el tipo Intervalo; su unidad no está definida. */
   @Column({ name: 'intervaloTiempo', type: 'integer', nullable: true })
   interval!: number | null;
+
+  /** Solo una recuperación de humedad posterior al riego vuelve a armar el disparador. */
+  @Column({
+    name: 'rearmada_ConfiguracionRiego',
+    type: 'boolean',
+    default: true,
+  })
+  armed!: boolean;
+
+  /** Marca de tiempo medida de la última lectura procesada; permite descartar muestras repetidas o atrasadas. */
+  @Column({
+    name: 'ultimaMuestra_ConfiguracionRiego',
+    type: 'timestamptz',
+    nullable: true,
+  })
+  lastReadingAt!: Date | null;
 }

@@ -68,3 +68,19 @@ No usar `--containers-rollout=none` para publicar cambios de NestJS: omite la ac
 El despliegue local no desactiva Workers Builds. Si este último continúa fallando por Docker, sus nuevos intentos automáticos son independientes de la versión publicada manualmente. Pausarlo requiere una decisión aparte para el equipo; no es necesario desconectar el repositorio para desplegar desde Windows.
 
 Referencias: [despliegue de contenedores](https://developers.cloudflare.com/containers/guides/deploy/) y [migraciones del proyecto](../src/db/migrations/README.md).
+
+## Publicación de riego manual del 29 de noviembre de 2026
+
+Migración 13 aplicada y registrada. Worker: `9bc5fbaf-7a1d-48a7-a9fc-00186e5dd384`; instancia de contenedor versión 15, imagen `sha256:08ef39f8c15970f8a481bcdcaebd8142fd28ac61e6c3bf068dd68dd61c0cbb28`. Se verificaron estado running, raíz HTTP 200 y consulta manual sin JWT HTTP 401. Las 149 pruebas unitarias, compilación y comprobación de Cloudflare pasaron. No se enviaron órdenes a equipos ni se validó hardware físico.
+
+## Publicación de riego automático del 29 de noviembre de 2026
+
+Migración 14 aplicada. Worker: `6ccd42aa-4a49-42bb-b292-cca6494c4864`; contenedor versión 16, imagen `sha256:1a8f12b68a8bfa6878a211a6954a10f69a366afd364417f4385ef839873c48c8`. Se verificaron consulta automática autenticada 200, cuerpo inválido 400 y acceso ajeno 403. El invernadero 2 conserva modo Manual y configuración null; no se emitieron órdenes de bomba ni se activó una regla. Pasaron 150 pruebas unitarias, integración local de ambos modos y compilación del firmware con los permisos locales habilitados.
+
+## Integración de notificaciones y nueva publicación del 29 de noviembre de 2026
+
+Se actualizó main al commit remoto e04ae89 y se integraron los cambios locales de riego que todavía no tenían commit. Se conservaron ambos tipos de suscripción y se unificaron las entidades de notificaciones. Los cambios previos se respaldaron en un stash antes de resolver los conflictos.
+
+Worker: `7edf750f-f8e6-461f-914e-485eea00728b`; contenedor versión 17, imagen `sha256:bd969a190c918807e6c6755167d506b48e3427ee00fa0db57c48966dcfc23fc6`. Pasaron 153 pruebas unitarias, comprobación de Cloudflare e integraciones locales de riego manual y automático. No había migraciones pendientes.
+
+La instancia nueva está running. La raíz devolvió 200; las rutas privadas devolvieron 401 sin JWT. Con la cuenta de prueba autorizada, notificaciones, límites del invernadero y configuración automática devolvieron 200; se cerró la sesión con 204. No se modificaron reglas ni se enviaron órdenes a equipos.

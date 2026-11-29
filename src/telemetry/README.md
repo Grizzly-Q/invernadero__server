@@ -71,7 +71,7 @@ La recepción revalida la credencial bajo bloqueo del equipo, serializa envíos 
 
 Se aplican 60 solicitudes por minuto y ruta/IP, más 60 por minuto y ruta/equipo autenticado. Los contadores viven en memoria. El esquema admite `Temperatura`, `HumedadSuelo`, `NivelAgua` y `HumedadAmbiental`, un sensor por tipo/equipo.
 
-No se incluyen alertas automáticas ni control de actuadores. El firmware físico debe configurarse con URL HTTPS, su credencial y los identificadores de sensores.
+El riego [manual](../../docs/contratos-api/riego-manual.md) y [automático por humedad](../../docs/contratos-api/riego-automatico.md) usan el canal de órdenes confirmado. Las reglas generales de alertas corresponden a otro módulo. El firmware físico debe configurarse con URL HTTPS, su credencial y los identificadores de sensores.
 
 ## Historial por sensor
 

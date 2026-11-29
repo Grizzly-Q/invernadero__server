@@ -131,7 +131,7 @@ La implementación comparte memoria dentro de una única instancia. La configura
 
 El proxy debe reenviar upgrades de `/controllers/socket` y `/socket.io/`. El `sleepAfter` actual del contenedor es diez minutos: mantener el tráfico HTTP normal del ESP32, sin asumir que los pings WebSocket renuevan actividad del contenedor. Los reinicios pierden concesiones temporales; conservan cuentas, sesiones y pertenencias; el firmware vuelve al modo normal por su plazo local y los usuarios pueden renovar su acceso y volver a solicitar el monitoreo sin rehacer asociaciones humanas.
 
-No se aplicaron nuevas migraciones ni se activaron equipos reales. Las clases de transporte no sustituyen la autenticación HTTP existente. El mismo canal admite ahora la [prueba manual de bomba](../../../docs/prueba-bomba.md), autorizada mediante HTTP para administradores y limitada a tres segundos por el firmware; no implementa riego automático.
+Las clases de transporte no sustituyen la autenticación HTTP existente. El mismo canal admite la [prueba manual de bomba](../../../docs/prueba-bomba.md), el [riego manual](../../../docs/contratos-api/riego-manual.md) y el [riego automático por humedad](../../../docs/contratos-api/riego-automatico.md), cada uno con sus permisos y estado persistido. El motor automático mantiene un interés interno por el sensor de suelo sin requerir un usuario observando. Las pruebas de transporte no acreditan hardware real.
 
 ## Verificación
 
@@ -169,3 +169,9 @@ cancelar();
 Los identificadores son cadenas bigint; el intervalo opcional va de 1000 a 10000 ms. La lectura incluye invernadero, sensor, controlador, tipo, unidad, valor, fechas e identidad de la muestra. El servicio mantiene el interés sin un usuario conectado y comparte el flujo con otros interesados. Al desconectarse el equipo no hay lecturas; el interés se reactiva cuando vuelve a conectarse. Al reiniciar el servidor, el servicio de reglas debe recuperar sus reglas activas y suscribirse nuevamente.
 
 Las muestras rápidas no se guardan en `Medicion`. La entrega es en memoria, sin cola ni garantía; los errores del callback se aíslan y no se reintentan. El consumidor debe evitar trabajo lento, controlar errores, concurrencia y duplicados, y cancelar suscripciones cuando dejen de usarse. La existencia de una suscripción no confirma que el sensor esté conectado ni que el equipo haya aceptado la orden.
+
+## Compatibilidad de suscripciones con notificaciones
+
+`subscribeReadings(consumer)` escucha las lecturas rápidas validadas que llegan al servidor y se utiliza en notificaciones. `subscribeReadings(sensorId, controllerId, consumer, intervalMs)` mantiene además el interés de monitoreo de ese sensor y se utiliza en el motor de riego automático. Ambas formas devuelven una función de cancelación y coexisten sin reemplazarse.
+
+`TelemetryService.subscribeReadings(consumer)` recibe solo mediciones HTTP nuevas después del commit; los reintentos duplicados no se vuelven a publicar. El flujo interno del riego recibe esas mismas muestras confirmadas. Las entidades de notificaciones y límites se registran desde notifications/entities; las rutas anteriores en telemetry/entities son reexportaciones de compatibilidad.

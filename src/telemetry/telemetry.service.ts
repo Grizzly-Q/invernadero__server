@@ -11,6 +11,7 @@ import { SensorEntity } from './entities/sensor.entity';
 import { MeasurementEntity } from './entities/measurement.entity';
 import type { ReceiveTelemetryDto } from './dto/receive-telemetry.dto';
 import { validateSensorReading } from './validate-sensor-reading';
+import { ReadingFeedService } from './reading-feed.service';
 
 /** Lectura persistente recién insertada en Medicion mediante POST /telemetry. */
 export interface PersistedReadingEvent {
@@ -36,7 +37,10 @@ export class TelemetryService {
   // Consumidores internos (por ejemplo, evaluación de umbrales tras confirmar la transacción).
   private readonly readingConsumers = new Set<PersistedReadingConsumer>();
 
-  constructor(private readonly credentials: ControllerCredentialsService) {}
+  constructor(
+    private readonly credentials: ControllerCredentialsService,
+    private readonly feed: ReadingFeedService,
+  ) {}
 
   /**
    * Suscribe un consumidor interno a las lecturas nuevas confirmadas en PostgreSQL.
@@ -150,6 +154,8 @@ export class TelemetryService {
         };
       },
     );
+    // Comparte con el riego automático únicamente las muestras nuevas del commit confirmado.
+    for (const event of insertedEvents) this.feed.publish(event);
     // Notifica solo después de confirmar la transacción para nunca evaluar lecturas revertidas.
     if (insertedEvents.length && this.readingConsumers.size > 0) {
       for (const event of insertedEvents) {

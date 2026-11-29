@@ -47,7 +47,7 @@ Las fechas filtran por el inicio del riego. `from` y `to` se pueden usar por sep
 
 - `filters` devuelve `null` para cada filtro omitido. `pagination.total` es una cadena; `hasNext` indica si existe otra página.
 - Los elementos se ordenan por inicio descendente y, en caso de empate, por identificador descendente. Si no hay resultados, `items` es `[]` y `total` es `"0"`.
-- `status` puede ser `EnEjecucion`, `Finalizado` o `Cancelado`. `endedAt` y `durationSeconds` son `null` mientras no exista hora de fin. La duración real se calcula en segundos entre inicio y fin.
+- `status` puede ser `Solicitado`, `EnEjecucion`, `Desconocido`, `Rechazado`, `Finalizado` o `Cancelado`. `endedAt` y `durationSeconds` son `null` mientras no exista hora de fin. La duración real se calcula en segundos entre inicio y fin.
 - `user` contiene el UUID y nombre del usuario para un riego manual; es `null` para uno automático.
 - Las fechas se devuelven sin zona horaria porque la base no la almacena. Los filtros usan esas mismas fechas de calendario; no debe suponerse que son UTC.
 
@@ -59,4 +59,4 @@ Las fechas filtran por el inicio del riego. `from` y `to` se pueden usar por sep
 | `401` | JWT ausente o inválido, o sesión no vigente. |
 | `403` | El usuario no tiene una pertenencia autorizada, incluso si el invernadero no existe. |
 
-**Alcance actual:** este endpoint solo consulta datos existentes. La creación de registros de riego aún no está implementada.
+**Alcance:** este endpoint solo consulta datos. El [riego manual](riego-manual.md) registra solicitudes y confirmaciones; requiere la migración 13 y el firmware compatible. Los rechazados tienen duración null. Las fechas nuevas manuales usan UTC de recepción, según ese contrato; los registros históricos conservan sus valores originales.

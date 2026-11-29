@@ -1,5 +1,7 @@
 # Historial de cambios de PostgreSQL
 
+La migración `1792771200014-EstadoRiegoAutomatico` añade el estado de rearme y la marca de tiempo de la última muestra procesada a ConfiguracionRiego. No activa configuraciones ni modifica umbrales, duraciones o modos. Su reversión se rechaza si el motor ya procesó muestras, para conservar la protección contra repeticiones.
+
 La migración `1792771200012-AdmitirRiegoPorHumedad` agrega el tipo `Humedad`, sin intervalo, y conserva `Intervalo` y `Horario`. No activa el riego ni modifica registros. Su reversión se rechaza si existen configuraciones de tipo `Humedad`.
 
 Las migraciones son la única vía prevista para cambiar el esquema. Nest y la CLI comparten [database-options.ts](../database-options.ts), con `synchronize: false`, `migrationsRun: false` y transacción `all`. Iniciar la API no modifica tablas.
@@ -149,3 +151,9 @@ Se aplicaron las migraciones 8, 9 y 10 y se comprobó que no quedaron migracione
 Se verificaron por HTTP con la aplicación actualizada: login, perfil sin rol global, listado de invernaderos propios, miembros, filtrado de controladores, rechazo de acceso cruzado, renovación rotatoria mediante cookie y logout. Los secretos de las cuentas creadas se entregan en un archivo local excluido de Git; esta guía no incluye correos concretos ni contraseñas.
 
 Esta comprobación de base y aplicación local no equivale a desplegar el Worker de Cloudflare. La API remota debe ejecutar esta versión del servidor para utilizar el modelo nuevo.
+
+## Riego manual confirmado
+
+`1792771200013-RiegoManualConfirmado` añade un UUID de solicitud a EjecucionRiego y los estados Solicitado, Desconocido y Rechazado. El índice de exclusión incluye todas las operaciones abiertas. Aplicarla antes de arrancar la nueva versión del servidor. No activa hardware. Se aplicó en producción el 29 de noviembre de 2026 y se verificó su registro en TypeORM. Su reversión se rechaza mientras existan operaciones con UUID o estados nuevos.
+
+La migración 14 se aplicó en producción el 29 de noviembre de 2026. Se verificó que no existían configuraciones automáticas; no se crearon ni activaron reglas durante la publicación.

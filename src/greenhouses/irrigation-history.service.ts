@@ -60,7 +60,7 @@ export class IrrigationHistoryService {
         .addSelect('e.mode', 'mode')
         .addSelect('e.status', 'status')
         .addSelect(
-          'EXTRACT(EPOCH FROM (e.endedAt - e.startedAt))::float8',
+          `CASE WHEN e.status = 'Rechazado' THEN NULL ELSE EXTRACT(EPOCH FROM (e.endedAt - e.startedAt))::float8 END`,
           'durationSeconds',
         )
         .addSelect(

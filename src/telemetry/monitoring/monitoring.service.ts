@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -23,12 +24,14 @@ import {
 import { validateMessage } from './validate-message';
 import { PumpTest, type PumpCommand } from './pump-test';
 import { PumpAckDto } from './monitoring.dto';
+import { ManualPumpAckDto, ManualPumpFinishedDto } from './monitoring.dto';
+import type { ManualPumpCommand, ManualPumpEvent } from './manual-pump.types';
 
 /** Canal de equipo identificado sin guardar su clave original. */
 interface Device {
   connectionId: string;
   identity: ControllerIdentity;
-  send: (command: DeviceCommand | PumpCommand) => boolean;
+  send: (command: DeviceCommand | PumpCommand | ManualPumpCommand) => boolean;
   close: () => void;
 }
 
@@ -66,6 +69,15 @@ export type LiveReadingConsumer = (
   event: LiveReadingEvent,
 ) => void | Promise<void>;
 
+/** Alias compatible para consumidores existentes del flujo interno por sensor. */
+export type InternalLiveReading = LiveReadingEvent;
+interface InternalSubscription {
+  sensorId: string;
+  controllerId: string;
+  intervalMs: number;
+  callback: LiveReadingConsumer;
+}
+
 /** Coordina identidad, permisos y sesiones efímeras; el canal rápido no escribe Medicion. */
 @Injectable()
 export class MonitoringService {
@@ -75,8 +87,32 @@ export class MonitoringService {
   private readonly notificationViewers = new Map<string, NotificationViewer>();
   // Suscriptores internos del servidor (ej. motor de notificaciones) que escuchan lecturas rápidas.
   private readonly readingConsumers = new Set<LiveReadingConsumer>();
+  private readonly internalSubscriptions = new Map<
+    string,
+    InternalSubscription
+  >();
   private sweeping = false;
   private readonly pump = new PumpTest();
+  /** Receptor interno del módulo de riego; su registro no expone una ruta pública. */
+  manualPumpEvents?: (
+    controllerId: string,
+    event: ManualPumpEvent,
+  ) => Promise<void>;
+  manualPumpDisconnected?: (controllerId: string) => Promise<void>;
+
+  /** Verifica la conexión vigente y envía una orden manual una sola vez. */
+  async sendManualPump(id: string, command?: ManualPumpCommand): Promise<void> {
+    const device = this.devices.get(id);
+    if (!device)
+      throw new ServiceUnavailableException('El ESP32 no está conectado.');
+    await this.credentials.verifyIdentity(device.identity);
+    if (this.devices.get(id) !== device)
+      throw new ServiceUnavailableException('La conexión cambió.');
+    if (command && !device.send(command))
+      throw new ServiceUnavailableException(
+        'No se confirmó el envío; estado físico desconocido.',
+      );
+  }
 
   /** Revalida la credencial vigente antes de enviar una prueba o apagado al canal conectado. */
   async pumpCommand(id: string, stop: boolean) {
@@ -107,14 +143,73 @@ export class MonitoringService {
    * Es el punto de entrada que usa el motor de notificaciones (NotificationsService)
    * para evaluar en tiempo real los límites de cada sensor y difundir alertas al
    * frontend por el canal /notifications, es decir, datos reales y no simulados.
-   * @param consumer Función que recibe cada lectura rápida validada y aceptada.
+   * @param consumer Función que recibe cada lectura rápida validada.
    * @returns Función para cancelar la suscripción cuando el módulo se detenga.
    */
-  subscribeReadings(consumer: LiveReadingConsumer): () => void {
-    this.readingConsumers.add(consumer);
+  subscribeReadings(consumer: LiveReadingConsumer): () => void;
+  /** Además de escuchar, mantiene el monitoreo del sensor mientras exista este interés. */
+  subscribeReadings(
+    sensorId: string,
+    controllerId: string,
+    callback: LiveReadingConsumer,
+    intervalMs?: number,
+  ): () => void;
+  subscribeReadings(
+    first: string | LiveReadingConsumer,
+    controllerId?: string,
+    callback?: LiveReadingConsumer,
+    intervalMs = 1000,
+  ): () => void {
+    if (typeof first === 'function') {
+      this.readingConsumers.add(first);
+      return () => {
+        this.readingConsumers.delete(first);
+      };
+    }
+    const sensorId = first;
+    if (
+      !isDatabaseId(sensorId) ||
+      !isDatabaseId(controllerId) ||
+      typeof callback !== 'function' ||
+      !Number.isInteger(intervalMs) ||
+      intervalMs < 1000 ||
+      intervalMs > 10000
+    )
+      throw new BadRequestException('Suscripción interna inválida.');
+    if (this.internalSubscriptions.size >= 1000)
+      throw new ServiceUnavailableException(
+        'Límite de suscripciones internas.',
+      );
+    const id = `internal:${randomUUID()}`;
+    const subscription = { sensorId, controllerId, callback, intervalMs };
+    this.internalSubscriptions.set(id, subscription);
+    this.restoreInternalSubscription(id, subscription);
     return () => {
-      this.readingConsumers.delete(consumer);
+      this.internalSubscriptions.delete(id);
+      this.sessions.unsubscribe(id, sensorId);
     };
+  }
+
+  /** Restablece el interés al reconectar el equipo o al terminar un flujo anterior. */
+  private restoreInternalSubscription(
+    id: string,
+    subscription: InternalSubscription,
+  ): void {
+    if (
+      !this.devices.has(subscription.controllerId) ||
+      this.sessions.watching(id, subscription.sensorId)
+    )
+      return;
+    try {
+      this.sessions.subscribe(
+        id,
+        subscription.sensorId,
+        subscription.controllerId,
+        subscription.intervalMs,
+      );
+    } catch {
+      /* Se intenta nuevamente en el barrido si hay capacidad. */
+    }
   }
 
   /** Registra una conexión autenticada; una reconexión sustituye a la anterior sin revivir suscripciones. */
@@ -147,6 +242,11 @@ export class MonitoringService {
     this.sessions.removeDevice(controllerId);
     this.pump.disconnect(controllerId);
     this.devices.delete(controllerId);
+    void this.manualPumpDisconnected?.(controllerId).catch(() => {
+      new Logger(MonitoringService.name).error(
+        'No se pudo persistir la incertidumbre del riego al desconectar.',
+      );
+    });
   }
 
   /** Añade una conexión de React o Android después de validar su sesión humana. */
@@ -281,6 +381,32 @@ export class MonitoringService {
     await this.credentials.verifyIdentity(device.identity);
     if (!payload || typeof payload !== 'object' || Array.isArray(payload))
       throw new BadRequestException('Mensaje inválido.');
+    const kind = (payload as { type?: unknown }).type;
+    if (kind === 'irrigation.ack' || kind === 'irrigation.finished') {
+      if (this.devices.get(controllerId) !== device)
+        throw new UnauthorizedException(
+          'La conexión cambió durante la validación.',
+        );
+      const event =
+        kind === 'irrigation.ack'
+          ? validateMessage(ManualPumpAckDto, payload)
+          : validateMessage(ManualPumpFinishedDto, payload);
+      if (!this.manualPumpEvents)
+        throw new ServiceUnavailableException(
+          'El registro de riego no está disponible.',
+        );
+      await this.manualPumpEvents(controllerId, event);
+      // Solo confirma la recepción del fin después de persistirlo en PostgreSQL.
+      if (
+        kind === 'irrigation.finished' &&
+        this.devices.get(controllerId) === device
+      )
+        device.send({
+          type: 'irrigation.finished.ack',
+          requestId: event.requestId,
+        });
+      return;
+    }
     if ((payload as { type?: unknown }).type === 'pump.ack') {
       const ack = validateMessage(PumpAckDto, payload);
       this.pump.acknowledge(
@@ -414,6 +540,13 @@ export class MonitoringService {
           }
         }),
       );
+      for (const [id, subscription] of this.internalSubscriptions) {
+        try {
+          this.sessions.renew(id, subscription.sensorId);
+        } catch {
+          this.restoreInternalSubscription(id, subscription);
+        }
+      }
       this.sessions.tick();
     } finally {
       this.sweeping = false;
