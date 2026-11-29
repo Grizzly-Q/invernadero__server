@@ -9,6 +9,7 @@ import { AuthService } from '../../auth/auth.service';
 import { ControllerCredentialsService } from '../../controllers/controller-credentials.service';
 import type { ControllerIdentity } from '../../controllers/controller.types';
 import { SensorEntity } from '../entities/sensor.entity';
+import { isDatabaseId } from '../../db/database-id';
 import { validateSensorReading } from '../validate-sensor-reading';
 import { LiveSessionRegistry } from './live-session-registry';
 import type { DeviceCommand } from './live-session-registry';
@@ -36,12 +37,39 @@ interface Viewer {
   close: () => void;
 }
 
+/** Lectura rápida validada, sin garantía de persistencia ni entrega. */
+export interface InternalLiveReading {
+  sensorId: string;
+  controllerId: string;
+  greenhouseId: string;
+  type: SensorEntity['type'];
+  unit: string;
+  requestId: string;
+  sequence: number;
+  readingId: string;
+  value: number;
+  measuredAt: string | null;
+  receivedAt: string;
+}
+
+interface InternalSubscription {
+  sensorId: string;
+  controllerId: string;
+  intervalMs: number;
+  callback: (reading: InternalLiveReading) => void | Promise<void>;
+}
+
 /** Coordina identidad, permisos y sesiones efímeras; el canal rápido no escribe Medicion. */
 @Injectable()
 export class MonitoringService {
   private readonly devices = new Map<string, Device>();
   private readonly viewers = new Map<string, Viewer>();
+  private readonly internalSubscriptions = new Map<
+    string,
+    InternalSubscription
+  >();
   private sweeping = false;
+
   readonly sessions = new LiveSessionRegistry(
     (id, command) => this.devices.get(id)?.send(command) ?? false,
     (id, state) => this.viewers.get(id)?.emit('monitoring.state', state),
@@ -52,6 +80,68 @@ export class MonitoringService {
     private readonly credentials: ControllerCredentialsService,
     private readonly access: MonitoringAccessService,
   ) {}
+
+  /**
+   * Suscribe un consumidor interno a lecturas rápidas no persistidas.
+   * El consumidor debe verificar previamente que el sensor pertenece al controlador.
+   * @param sensorId Identificador bigint del sensor como cadena.
+   * @param controllerId Identificador bigint del controlador como cadena.
+   * @param callback Función invocada con cada lectura aceptada.
+   * @param intervalMs Frecuencia solicitada entre 1000 y 10000 milisegundos.
+   * @returns Función idempotente para cancelar la suscripción.
+   * @throws BadRequestException si los argumentos son inválidos.
+   * @throws ServiceUnavailableException si se alcanza el límite de suscripciones.
+   */
+  subscribeReadings(
+    sensorId: string,
+    controllerId: string,
+    callback: InternalSubscription['callback'],
+    intervalMs = 1000,
+  ): () => void {
+    if (
+      !isDatabaseId(sensorId) ||
+      !isDatabaseId(controllerId) ||
+      typeof callback !== 'function' ||
+      !Number.isInteger(intervalMs) ||
+      intervalMs < 1000 ||
+      intervalMs > 10000
+    )
+      throw new BadRequestException('Suscripción interna inválida.');
+    if (this.internalSubscriptions.size >= 1000)
+      throw new ServiceUnavailableException(
+        'Límite de suscripciones internas.',
+      );
+    const id = `internal:${randomUUID()}`;
+    const subscription = { sensorId, controllerId, callback, intervalMs };
+    this.internalSubscriptions.set(id, subscription);
+    this.restoreInternalSubscription(id, subscription);
+    return () => {
+      this.internalSubscriptions.delete(id);
+      this.sessions.unsubscribe(id, sensorId);
+    };
+  }
+
+  /** Restablece el interés al reconectar el equipo o al terminar un flujo anterior. */
+  private restoreInternalSubscription(
+    id: string,
+    subscription: InternalSubscription,
+  ): void {
+    if (
+      !this.devices.has(subscription.controllerId) ||
+      this.sessions.watching(id, subscription.sensorId)
+    )
+      return;
+    try {
+      this.sessions.subscribe(
+        id,
+        subscription.sensorId,
+        subscription.controllerId,
+        subscription.intervalMs,
+      );
+    } catch {
+      /* Se intenta nuevamente en el barrido si hay capacidad. */
+    }
+  }
 
   /** Registra una conexión autenticada; una reconexión sustituye a la anterior sin revivir suscripciones. */
   async addDevice(
@@ -71,6 +161,9 @@ export class MonitoringService {
     }
     const connectionId = randomUUID();
     this.devices.set(identity.id, { connectionId, identity, send, close });
+    for (const [id, subscription] of this.internalSubscriptions)
+      if (subscription.controllerId === identity.id)
+        this.restoreInternalSubscription(id, subscription);
     return connectionId;
   }
 
@@ -209,6 +302,21 @@ export class MonitoringService {
     );
     await Promise.all(
       viewers.map(async (viewerId) => {
+        const internal = this.internalSubscriptions.get(viewerId);
+        if (internal) {
+          if (
+            internal.controllerId !== controllerId ||
+            internal.sensorId !== dto.sensorId ||
+            !this.sessions.watching(viewerId, dto.sensorId)
+          )
+            return;
+          void Promise.resolve()
+            .then(() => internal.callback(event))
+            .catch(() => {
+              // El fallo de un consumidor no interrumpe las demás entregas.
+            });
+          return;
+        }
         try {
           await this.authorize(viewerId, dto.sensorId);
           if (this.sessions.watching(viewerId, dto.sensorId))
@@ -246,6 +354,13 @@ export class MonitoringService {
           }
         }),
       );
+      for (const [id, subscription] of this.internalSubscriptions) {
+        try {
+          this.sessions.renew(id, subscription.sensorId);
+        } catch {
+          this.restoreInternalSubscription(id, subscription);
+        }
+      }
       this.sessions.tick();
     } finally {
       this.sweeping = false;
@@ -254,6 +369,7 @@ export class MonitoringService {
 
   /** Detiene órdenes y libera conexiones al apagar la aplicación. */
   close(): void {
+    this.internalSubscriptions.clear();
     this.sessions.close();
     for (const [id] of [...this.viewers]) this.disconnectViewer(id);
     for (const [id, device] of [...this.devices]) {

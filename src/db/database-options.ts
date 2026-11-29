@@ -7,6 +7,12 @@ import { UserSessionEntity } from '../auth/entities/user-session.entity';
 import { SensorEntity } from '../telemetry/entities/sensor.entity';
 import { MeasurementEntity } from '../telemetry/entities/measurement.entity';
 import { GreenhouseEntity } from './entities/greenhouse.entity';
+import { GreenhouseMembershipEntity } from './entities/greenhouse-membership.entity';
+import { SensorLimitEntity } from '../telemetry/entities/sensor-limit.entity';
+import { NotificationEntity } from '../telemetry/entities/notification.entity';
+import { IrrigationConfigurationEntity } from '../greenhouses/entities/irrigation-configuration.entity';
+import { IrrigationExecutionEntity } from '../greenhouses/entities/irrigation-execution.entity';
+import { IrrigationScheduleEntity } from '../greenhouses/entities/irrigation-schedule.entity';
 
 /**
  * Comparte el modelo y las migraciones entre Nest y la CLI sin abrir conexiones.
@@ -28,6 +34,12 @@ export function databaseOptions(
       UserEntity,
       SensorEntity,
       MeasurementEntity,
+      IrrigationConfigurationEntity,
+      IrrigationExecutionEntity,
+      IrrigationScheduleEntity,
+      GreenhouseMembershipEntity,
+      SensorLimitEntity,
+      NotificationEntity,
     ],
     migrations: [join(__dirname, 'migrations', '*{.js,.ts}')],
     migrationsTableName: 'typeorm_migrations',

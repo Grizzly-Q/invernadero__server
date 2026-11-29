@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { GreenhouseEntity } from '../db/entities/greenhouse.entity';
+import { GreenhouseMembershipEntity } from '../db/entities/greenhouse-membership.entity';
 import { ControllerEntity } from '../controllers/entities/controller.entity';
 import { SensorEntity } from '../telemetry/entities/sensor.entity';
 import { UserEntity } from '../users/entities/user.entity';
@@ -42,32 +43,41 @@ export class GreenhousesService {
           description: dto.description ?? null,
         }),
       );
-      await manager.query(
-        `INSERT INTO ${this.access.schema()}."UsuarioInvernadero"
-        ("idUsuario_UsuarioInvernadero", "idInvernadero_UsuarioInvernadero", "rol_UsuarioInvernadero") VALUES ($1, $2, 'ADMIN')`,
-        [user.databaseId, greenhouse.id],
-      );
+      await manager.insert(GreenhouseMembershipEntity, {
+        userId: user.databaseId,
+        greenhouseId: greenhouse.id,
+        role: Role.ADMIN,
+      });
       return { ...greenhouse, role: Role.ADMIN };
     });
   }
 
   /** Lista hasta 50 pertenencias por página; nunca devuelve invernaderos ajenos. */
   async list(userId: string, beforeId?: string) {
-    const schema = this.access.schema();
-    const items = await this.source.query<
-      Array<GreenhouseEntity & { role: Role }>
-    >(
-      `SELECT
-      g."idInvernadero_Invernadero"::text AS id, g."nombre_Invernadero" AS name,
-      g.ubicacion AS location, g.largo::text AS length, g.ancho::text AS width, g.alto::text AS height,
-      g.descripcion AS description, g."fechaCreacion" AS "createdAt", g."estado_Invernadero" AS status,
-      g."modoOperacion" AS "operationMode", m."rol_UsuarioInvernadero" AS role
-      FROM ${schema}."Invernadero" g JOIN ${schema}."UsuarioInvernadero" m ON m."idInvernadero_UsuarioInvernadero" = g."idInvernadero_Invernadero"
-      JOIN ${schema}."Usuario" u ON u."idUsuario_Usuario" = m."idUsuario_UsuarioInvernadero"
-      WHERE u."uuid_Usuario" = $1 AND ($2::bigint IS NULL OR g."idInvernadero_Invernadero" < $2::bigint)
-      ORDER BY g."idInvernadero_Invernadero" DESC LIMIT 50`,
-      [userId, beforeId ?? null],
-    );
+    const builder = this.source
+      .getRepository(GreenhouseEntity)
+      .createQueryBuilder('g')
+      .innerJoin(GreenhouseMembershipEntity, 'm', 'm.greenhouseId = g.id')
+      .innerJoin(UserEntity, 'u', 'u.databaseId = m.userId')
+      .select([
+        'g.id AS id',
+        'g.name AS name',
+        'g.location AS location',
+        'g.length AS length',
+        'g.width AS width',
+        'g.height AS height',
+        'g.description AS description',
+        'g.createdAt AS "createdAt"',
+        'g.status AS status',
+        'g.operationMode AS "operationMode"',
+        'm.role AS role',
+      ])
+      .where('u.id = :userId', { userId });
+    if (beforeId) builder.andWhere('g.id < :beforeId', { beforeId });
+    const items = await builder
+      .orderBy('g.id', 'DESC')
+      .limit(50)
+      .getRawMany<GreenhouseEntity & { role: Role }>();
     return { items, nextBeforeId: items.length === 50 ? items[49].id : null };
   }
 
@@ -198,22 +208,25 @@ export class GreenhousesService {
   /** Lista hasta 100 miembros por página; solo el administrador de ese invernadero accede a los correos. */
   async members(userId: string, id: string, beforeId?: string) {
     await this.access.require(userId, id, [Role.ADMIN]);
-    const schema = this.access.schema();
-    return this.source.query<
-      Array<{
-        databaseId: string;
-        id: string;
-        name: string;
-        email: string | null;
-        role: Role;
-      }>
-    >(
-      `SELECT u."idUsuario_Usuario"::text AS "databaseId", u."uuid_Usuario" AS id,
-      u."nombreUsuario" AS name, u."correo_Usuario" AS email, m."rol_UsuarioInvernadero" AS role
-      FROM ${schema}."UsuarioInvernadero" m JOIN ${schema}."Usuario" u ON u."idUsuario_Usuario" = m."idUsuario_UsuarioInvernadero"
-      WHERE m."idInvernadero_UsuarioInvernadero" = $1 AND ($2::bigint IS NULL OR u."idUsuario_Usuario" < $2::bigint)
-      ORDER BY u."idUsuario_Usuario" DESC LIMIT 100`,
-      [id, beforeId ?? null],
-    );
+    const builder = this.source
+      .getRepository(GreenhouseMembershipEntity)
+      .createQueryBuilder('m')
+      .innerJoin(UserEntity, 'u', 'u.databaseId = m.userId')
+      .select([
+        'u.databaseId AS "databaseId"',
+        'u.id AS id',
+        'u.name AS name',
+        'u.email AS email',
+        'm.role AS role',
+      ])
+      .where('m.greenhouseId = :id', { id });
+    if (beforeId) builder.andWhere('u.databaseId < :beforeId', { beforeId });
+    return builder.orderBy('u.databaseId', 'DESC').limit(100).getRawMany<{
+      databaseId: string;
+      id: string;
+      name: string;
+      email: string | null;
+      role: Role;
+    }>();
   }
 }

@@ -59,3 +59,16 @@ Devuelve greenhouseId, controllerId y un arreglo items. controllerId es null si 
 Esta es una consulta de lectura, independiente de los permisos administrativos de /controllers. Permite seleccionar sensores y consultar su historial aunque el invernadero esté desactivado o su ESP32 bloqueado. No modifica estados, lecturas, credenciales ni el esquema. Las lecturas se solicitan después al endpoint existente GET /telemetry/sensors/:sensorId/history, que verifica nuevamente la pertenencia.
 
 Las pruebas unitarias y HTTP simulan la persistencia y cubren ADMIN, OPERATOR, cuentas ajenas, revocación de pertenencia, metadatos permitidos, ausencia de equipo y ausencia de sensores. No comprueban PostgreSQL real ni generan mediciones.
+# Historial de riegos
+
+`GET /greenhouses/:id/irrigation-history` consulta las ejecuciones persistidas del invernadero. Requiere JWT humano y pertenencia como ADMIN u OPERATOR; devuelve 403 si no hay pertenencia, incluso si el invernadero no existe. La consulta no acciona la bomba ni crea registros: el registro de riegos todavía debe implementarse.
+
+Ejemplo: `GET /greenhouses/1/irrigation-history?from=2026-01-01&to=2026-01-31&mode=Manual&page=1`.
+
+- `from` y `to` son opcionales e independientes, con formato `AAAA-MM-DD`. Filtran por la fecha de inicio e incluyen ambos días completos. Un rango invertido o una fecha inválida devuelve 400.
+- `mode` es opcional y acepta exactamente `Manual` o `Automatico`; si se omite, incluye ambos.
+- `page` comienza en 1 y llega hasta 10000; `limit` va de 1 a 500. Sus valores predeterminados son 1 y 10. El orden es por inicio descendente y, ante empate, por identificador descendente.
+
+La respuesta contiene `greenhouseId`, `filters`, `pagination` (page, limit, total como cadena y hasNext) e `items`. Cada elemento tiene `id` como cadena, `startedAt`, `endedAt`, `mode`, `status`, `durationSeconds` y `user`. Los estados previstos son `EnEjecucion`, `Finalizado` y `Cancelado`. La duración se calcula en segundos entre inicio y fin; es `null` mientras no exista fin. `user` contiene `id` (UUID) y `name` para riegos manuales, o `null` para automáticos.
+
+Las fechas de `EjecucionRiego` son `timestamp without time zone`: se devuelven como texto sin zona ni conversión y los filtros comparan esos mismos valores de calendario. La zona de los datos existentes no está documentada; debe definirse para el futuro registro antes de interpretar estas horas como instantes concretos. Las páginas independientes pueden cambiar si se agregan ejecuciones.
