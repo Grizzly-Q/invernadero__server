@@ -22,6 +22,6 @@ import { PumpController } from './pump.controller';
     MonitoringService,
     MonitoringTransport,
   ],
-  exports: [MonitoringService],
+  exports: [MonitoringService, TelemetryService],
 })
 export class TelemetryModule {}

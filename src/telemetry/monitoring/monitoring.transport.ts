@@ -95,17 +95,24 @@ export class MonitoringTransport
     });
     this.io
       .of('/')
-      .use((_socket, next) => next(new Error('Use el namespace /monitoring.')));
-    const namespace = this.io.of('/monitoring');
-    namespace.use((socket, next) => {
-      const suppliedAuth: unknown = socket.handshake.auth;
+      .use((_socket, next) =>
+        next(new Error('Use el namespace /monitoring o /notifications.')),
+      );
+    const extractToken = (suppliedAuth: unknown): string | null => {
       const token =
         suppliedAuth &&
         typeof suppliedAuth === 'object' &&
         !Array.isArray(suppliedAuth)
           ? (suppliedAuth as { token?: unknown }).token
           : undefined;
-      if (typeof token !== 'string' || !token || token.length > 2048) {
+      return typeof token === 'string' && token && token.length <= 2048
+        ? token
+        : null;
+    };
+    const namespace = this.io.of('/monitoring');
+    namespace.use((socket, next) => {
+      const token = extractToken(socket.handshake.auth);
+      if (!token) {
         next(new Error('JWT de usuario requerido.'));
         return;
       }
@@ -128,6 +135,38 @@ export class MonitoringTransport
         .catch(() =>
           next(new Error('Sesión no autorizada o capacidad agotada.')),
         );
+    });
+    // Canal en tiempo real exclusivo para notificar alertas al frontend sin iniciar lecturas rápidas del ESP32.
+    const notifications = this.io.of('/notifications');
+    notifications.use((socket, next) => {
+      const token = extractToken(socket.handshake.auth);
+      if (!token) {
+        next(new Error('JWT de usuario requerido.'));
+        return;
+      }
+      void this.monitoring
+        .addNotificationViewer(
+          socket.id,
+          token,
+          (event, payload) => {
+            socket.emit(event, payload);
+          },
+          () => socket.disconnect(true),
+        )
+        .then(() => {
+          if (socket.conn.readyState !== 'open') {
+            this.monitoring.removeNotificationViewer(socket.id);
+            next(new Error('Conexión cerrada.'));
+          } else next();
+        })
+        .catch(() =>
+          next(new Error('Sesión no autorizada o capacidad agotada.')),
+        );
+    });
+    notifications.on('connection', (socket) => {
+      socket.on('disconnect', () => {
+        this.monitoring.removeNotificationViewer(socket.id);
+      });
     });
     namespace.on('connection', (socket) => {
       let queue = Promise.resolve();

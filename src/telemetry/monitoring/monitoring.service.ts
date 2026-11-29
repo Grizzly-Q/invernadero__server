@@ -39,8 +39,15 @@ interface Viewer {
   close: () => void;
 }
 
-/** Lectura rápida validada, sin garantía de persistencia ni entrega. */
-export interface InternalLiveReading {
+/** Canal de notificaciones en tiempo real; revalida la sesión antes de entregar alertas. */
+interface NotificationViewer {
+  token: string;
+  emit: (event: string, payload: unknown) => void;
+  close: () => void;
+}
+
+/** Lectura rápida validada proveniente del ESP32 por WebSocket (no persistida en Medicion). */
+export interface LiveReadingEvent {
   sensorId: string;
   controllerId: string;
   greenhouseId: string;
@@ -54,22 +61,20 @@ export interface InternalLiveReading {
   receivedAt: string;
 }
 
-interface InternalSubscription {
-  sensorId: string;
-  controllerId: string;
-  intervalMs: number;
-  callback: (reading: InternalLiveReading) => void | Promise<void>;
-}
+/** Firma de un consumidor interno que procesa lecturas rápidas no persistidas. */
+export type LiveReadingConsumer = (
+  event: LiveReadingEvent,
+) => void | Promise<void>;
 
 /** Coordina identidad, permisos y sesiones efímeras; el canal rápido no escribe Medicion. */
 @Injectable()
 export class MonitoringService {
   private readonly devices = new Map<string, Device>();
   private readonly viewers = new Map<string, Viewer>();
-  private readonly internalSubscriptions = new Map<
-    string,
-    InternalSubscription
-  >();
+  // Registro de sockets suscritos al canal exclusivo de notificaciones (/notifications).
+  private readonly notificationViewers = new Map<string, NotificationViewer>();
+  // Suscriptores internos del servidor (ej. motor de notificaciones) que escuchan lecturas rápidas.
+  private readonly readingConsumers = new Set<LiveReadingConsumer>();
   private sweeping = false;
   private readonly pump = new PumpTest();
 
@@ -97,65 +102,19 @@ export class MonitoringService {
   ) {}
 
   /**
-   * Suscribe un consumidor interno a lecturas rápidas no persistidas.
-   * El consumidor debe verificar previamente que el sensor pertenece al controlador.
-   * @param sensorId Identificador bigint del sensor como cadena.
-   * @param controllerId Identificador bigint del controlador como cadena.
-   * @param callback Función invocada con cada lectura aceptada.
-   * @param intervalMs Frecuencia solicitada entre 1000 y 10000 milisegundos.
-   * @returns Función idempotente para cancelar la suscripción.
-   * @throws BadRequestException si los argumentos son inválidos.
-   * @throws ServiceUnavailableException si se alcanza el límite de suscripciones.
+   * Suscribe un consumidor interno a las lecturas rápidas no persistidas que llegan
+   * por el canal en vivo, sin escribir registros en la tabla Medicion.
+   * Es el punto de entrada que usa el motor de notificaciones (NotificationsService)
+   * para evaluar en tiempo real los límites de cada sensor y difundir alertas al
+   * frontend por el canal /notifications, es decir, datos reales y no simulados.
+   * @param consumer Función que recibe cada lectura rápida validada y aceptada.
+   * @returns Función para cancelar la suscripción cuando el módulo se detenga.
    */
-  subscribeReadings(
-    sensorId: string,
-    controllerId: string,
-    callback: InternalSubscription['callback'],
-    intervalMs = 1000,
-  ): () => void {
-    if (
-      !isDatabaseId(sensorId) ||
-      !isDatabaseId(controllerId) ||
-      typeof callback !== 'function' ||
-      !Number.isInteger(intervalMs) ||
-      intervalMs < 1000 ||
-      intervalMs > 10000
-    )
-      throw new BadRequestException('Suscripción interna inválida.');
-    if (this.internalSubscriptions.size >= 1000)
-      throw new ServiceUnavailableException(
-        'Límite de suscripciones internas.',
-      );
-    const id = `internal:${randomUUID()}`;
-    const subscription = { sensorId, controllerId, callback, intervalMs };
-    this.internalSubscriptions.set(id, subscription);
-    this.restoreInternalSubscription(id, subscription);
+  subscribeReadings(consumer: LiveReadingConsumer): () => void {
+    this.readingConsumers.add(consumer);
     return () => {
-      this.internalSubscriptions.delete(id);
-      this.sessions.unsubscribe(id, sensorId);
+      this.readingConsumers.delete(consumer);
     };
-  }
-
-  /** Restablece el interés al reconectar el equipo o al terminar un flujo anterior. */
-  private restoreInternalSubscription(
-    id: string,
-    subscription: InternalSubscription,
-  ): void {
-    if (
-      !this.devices.has(subscription.controllerId) ||
-      this.sessions.watching(id, subscription.sensorId)
-    )
-      return;
-    try {
-      this.sessions.subscribe(
-        id,
-        subscription.sensorId,
-        subscription.controllerId,
-        subscription.intervalMs,
-      );
-    } catch {
-      /* Se intenta nuevamente en el barrido si hay capacidad. */
-    }
   }
 
   /** Registra una conexión autenticada; una reconexión sustituye a la anterior sin revivir suscripciones. */
@@ -209,6 +168,57 @@ export class MonitoringService {
   removeViewer(id: string): void {
     this.sessions.removeViewer(id);
     this.viewers.delete(id);
+  }
+
+  /**
+   * Registra una conexión de usuario en el canal de notificaciones (/notifications)
+   * después de verificar que su JWT y sesión siguen vigentes.
+   */
+  async addNotificationViewer(
+    id: string,
+    token: string,
+    emit: NotificationViewer['emit'],
+    close: NotificationViewer['close'],
+  ): Promise<void> {
+    await this.auth.authenticate(token);
+    if (this.notificationViewers.size >= 256)
+      throw new ServiceUnavailableException(
+        'Límite de suscriptores de notificaciones conectados.',
+      );
+    this.notificationViewers.set(id, { token, emit, close });
+  }
+
+  /** Elimina un cliente desconectado del canal de notificaciones en tiempo real. */
+  removeNotificationViewer(id: string): void {
+    this.notificationViewers.delete(id);
+  }
+
+  /**
+   * Difunde un evento de notificación únicamente a los clientes conectados cuya sesión
+   * siga siendo válida y tengan pertenencia autorizada en el invernadero afectado.
+   */
+  async emitNotification(
+    event: string,
+    payload: unknown,
+    authorize: (userId: string) => Promise<boolean>,
+  ): Promise<void> {
+    if (!this.notificationViewers.size) return;
+    await Promise.all(
+      [...this.notificationViewers].map(async ([id, viewer]) => {
+        try {
+          const { user } = await this.auth.authenticate(viewer.token);
+          const allowed = await authorize(user.id);
+          // Revalida sesión y vigencia de la conexión tras consultar PostgreSQL.
+          const current = await this.auth.authenticate(viewer.token);
+          if (current.user.id !== user.id)
+            throw new UnauthorizedException('La identidad del usuario cambió.');
+          if (allowed && this.notificationViewers.get(id) === viewer)
+            viewer.emit(event, payload);
+        } catch {
+          this.disconnectNotificationViewer(id);
+        }
+      }),
+    );
   }
 
   /** Autoriza y solicita un sensor; responde starting hasta recibir confirmación de la placa. */
@@ -326,6 +336,20 @@ export class MonitoringService {
       dto.requestId,
       dto.sequence,
     );
+    // DESPACHO A SUSCRIPTORES INTERNOS (motor de notificaciones): se envía la lectura
+    // validada siempre que exista al menos un suscriptor suscrito, aunque nadie esté
+    // mirando ese sensor en vivo. Si se condicionara a tener espectadores conectados,
+    // una alerta de umbral solo se generaría mientras alguien mira la pantalla, y el
+    // frontend dejaría de recibir notificaciones en cuanto cierra el monitoreo.
+    // El proceso es asíncrono: no se espera su ejecución ni se persiste esta muestra
+    // en la tabla Medicion (ese trabajo corresponde a TelemetryService).
+    if (this.readingConsumers.size > 0) {
+      for (const consumer of this.readingConsumers) {
+        void Promise.resolve()
+          .then(() => consumer(event))
+          .catch(() => undefined);
+      }
+    }
     await Promise.all(
       viewers.map(async (viewerId) => {
         const internal = this.internalSubscriptions.get(viewerId);
@@ -380,13 +404,16 @@ export class MonitoringService {
           }
         }),
       );
-      for (const [id, subscription] of this.internalSubscriptions) {
-        try {
-          this.sessions.renew(id, subscription.sensorId);
-        } catch {
-          this.restoreInternalSubscription(id, subscription);
-        }
-      }
+      // Revalida las sesiones activas en el canal de notificaciones para cortar accesos revocados.
+      await Promise.all(
+        [...this.notificationViewers].map(async ([id, viewer]) => {
+          try {
+            await this.auth.authenticate(viewer.token);
+          } catch {
+            this.disconnectNotificationViewer(id);
+          }
+        }),
+      );
       this.sessions.tick();
     } finally {
       this.sweeping = false;
@@ -397,7 +424,10 @@ export class MonitoringService {
   close(): void {
     this.internalSubscriptions.clear();
     this.sessions.close();
+    this.readingConsumers.clear();
     for (const [id] of [...this.viewers]) this.disconnectViewer(id);
+    for (const [id] of [...this.notificationViewers])
+      this.disconnectNotificationViewer(id);
     for (const [id, device] of [...this.devices]) {
       this.devices.delete(id);
       device.close();
@@ -426,6 +456,13 @@ export class MonitoringService {
   private disconnectViewer(id: string): void {
     const viewer = this.viewers.get(id);
     this.removeViewer(id);
+    viewer?.close();
+  }
+
+  /** Cierra y retira una conexión de notificaciones que perdió vigencia o autorización. */
+  private disconnectNotificationViewer(id: string): void {
+    const viewer = this.notificationViewers.get(id);
+    this.removeNotificationViewer(id);
     viewer?.close();
   }
 }

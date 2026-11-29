@@ -6,6 +6,8 @@ import { ControllerCredentialEntity } from '../controllers/entities/controller-c
 import { UserSessionEntity } from '../auth/entities/user-session.entity';
 import { SensorEntity } from '../telemetry/entities/sensor.entity';
 import { MeasurementEntity } from '../telemetry/entities/measurement.entity';
+import { NotificationEntity } from '../notifications/entities/notification.entity';
+import { SensorLimitEntity } from '../notifications/entities/sensor-limit.entity';
 import { GreenhouseEntity } from './entities/greenhouse.entity';
 import { GreenhouseMembershipEntity } from './entities/greenhouse-membership.entity';
 import { SensorLimitEntity } from '../telemetry/entities/sensor-limit.entity';
