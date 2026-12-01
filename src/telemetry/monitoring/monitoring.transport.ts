@@ -10,6 +10,7 @@ import { Server as SocketServer } from 'socket.io';
 import { WebSocket, WebSocketServer } from 'ws';
 import { ControllerCredentialsService } from '../../controllers/controller-credentials.service';
 import { MonitoringService } from './monitoring.service';
+import { DeviceMessageQueue } from './device-message-queue';
 
 /** Cuota pequeña para handshakes y mensajes; no registra credenciales ni carga de paquetes. */
 class WindowQuota {
@@ -317,37 +318,44 @@ export class MonitoringTransport
           },
           () => client.close(1008, 'Credencial o conexión no vigente.'),
         );
-        let queue = Promise.resolve();
-        let queued = 0;
+        const queue = new DeviceMessageQueue();
         const rateKey = `board:${identity.id}`;
         client.on('message', (data, binary) => {
-          if (
-            binary ||
-            queued >= 8 ||
-            !this.messageQuota.allow(rateKey, 10, 1000)
-          ) {
+          if (binary || !this.messageQuota.allow(rateKey, 10, 1000)) {
             client.close(1008, 'Mensaje o frecuencia inválidos.');
             return;
           }
-          queued++;
-          queue = queue
-            .then(async () => {
+          let payload: unknown;
+          try {
+            const buffer = Array.isArray(data)
+              ? Buffer.concat(data)
+              : Buffer.from(data as ArrayBuffer);
+            payload = JSON.parse(buffer.toString('utf8')) as unknown;
+          } catch {
+            client.close(1008, 'Mensaje no autorizado o inválido.');
+            return;
+          }
+          const reading =
+            !!payload &&
+            typeof payload === 'object' &&
+            !Array.isArray(payload) &&
+            (payload as { type?: unknown }).type === 'monitoring.reading';
+          const result = queue.enqueue(
+            reading,
+            async () => {
               const connectionId = await ready;
-              const buffer = Array.isArray(data)
-                ? Buffer.concat(data)
-                : Buffer.from(data as ArrayBuffer);
               await this.monitoring.deviceMessage(
                 identity.id,
                 connectionId,
-                JSON.parse(buffer.toString('utf8')) as unknown,
+                payload,
               );
-            })
-            .catch(() => {
+            },
+            () => {
               client.close(1008, 'Mensaje no autorizado o inválido.');
-            })
-            .finally(() => {
-              queued--;
-            });
+            },
+          );
+          if (result === 'overflow')
+            client.close(1008, 'Mensaje o frecuencia inválidos.');
         });
         client.on('close', () => {
           this.heartbeats.delete(client);

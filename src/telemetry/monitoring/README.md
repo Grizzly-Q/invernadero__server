@@ -125,6 +125,7 @@ La pertenencia se consulta y revalida durante la conexión. Crear un invernadero
 - Mensajes de hasta 8 KiB; máximo 20 solicitudes del espectador por diez segundos y diez mensajes del equipo por segundo.
 - Handshakes limitados a 60 por minuto/IP y 32 upgrades de equipos pendientes.
 - Colas de entrada acotadas y lecturas Socket.IO volátiles: un cliente lento no acumula una cola indefinida de muestras antiguas.
+- Las lecturas en vivo y los mensajes de control del ESP32 se procesan en colas separadas de hasta ocho mensajes; se conserva el orden dentro de cada cola. Si se llena la cola de lecturas, se descartan las nuevas muestras rápidas; las confirmaciones de riego conservan su propia capacidad. El límite de diez mensajes por segundo sigue aplicándose a ambos tipos.
 - Pings de transporte cada 20 segundos. Al detectar cierre se retiran concesiones; el plazo local del ESP32 sigue siendo obligatorio.
 
 La implementación comparte memoria dentro de una única instancia. La configuración actual de Cloudflare enruta a `getByName('api')` con `max_instances: 1`; se conserva ese enrutamiento. Antes de escalar, introducir coordinación y distribución entre instancias; no basta con añadir un adaptador de salas Socket.IO.
