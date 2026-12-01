@@ -32,6 +32,34 @@ export class HistoryService {
   ) {}
 
   /**
+   * Recupera la última muestra persistida sin restringir su antigüedad ni exigir conexión del ESP32.
+   * @param user Usuario humano cuya pertenencia se verifica antes de leer mediciones.
+   * @param sensorId Identificador del sensor autorizado.
+   * @returns Sensor y lectura más reciente, o lectura null si nunca tuvo muestras con fecha.
+   * @throws ForbiddenException si falta pertenencia; NotFoundException si el sensor no existe.
+   */
+  async latest(user: PublicUser, sensorId: string) {
+    const sensor = await this.access.sensor(user, sensorId);
+    const time = 'COALESCE(m.measuredAt, m.receivedAt)';
+    const reading = await this.source
+      .getRepository(MeasurementEntity)
+      .createQueryBuilder('m')
+      .select('CAST(m.id AS text)', 'id')
+      .addSelect('CAST(m.value AS double precision)', 'value')
+      .addSelect(time, 'timestamp')
+      .where('m.sensorId = :sensorId', { sensorId })
+      .andWhere(`${time} IS NOT NULL`)
+      .orderBy(time, 'DESC')
+      .addOrderBy('m.id', 'DESC')
+      .limit(1)
+      .getRawOne<{ id: string; value: number; timestamp: Date }>();
+    return {
+      sensor: { id: sensor.id, controllerId: sensor.controllerId, type: sensor.type, unit: sensor.unit },
+      reading: reading ?? null,
+    };
+  }
+
+  /**
    * Devuelve estadísticas de todo el periodo y una página de muestras o grupos horarios UTC.
    * Usa fecha medida, o recepción si falta; el límite superior es exclusivo.
    * @throws ForbiddenException si el usuario no tiene acceso al invernadero.

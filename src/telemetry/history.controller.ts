@@ -14,6 +14,22 @@ export class HistoryController {
   constructor(private readonly history: HistoryService) {}
 
   /**
+   * Consulta la última medición persistida, aunque el equipo esté desconectado.
+   * @param user Perfil humano autenticado; admite miembros ADMIN y OPERATOR.
+   * @param sensorId Identificador bigint positivo del sensor.
+   * @returns Sensor y reading con id, value y timestamp; reading es null si no hay mediciones.
+   * @throws UnauthorizedException, ForbiddenException o NotFoundException según sesión y pertenencia.
+   */
+  @Get(':sensorId/latest')
+  @Header('Cache-Control', 'no-store')
+  latest(
+    @CurrentUser() user: PublicUser,
+    @Param('sensorId', DatabaseIdPipe) sensorId: string,
+  ) {
+    return this.history.latest(user, sensorId);
+  }
+
+  /**
    * GET /telemetry/sensors/:sensorId/history: consulta mediciones y estadísticas sin modificar datos.
    * No requiere que el controlador ESP32 esté activo o conectado; excluye muestras rápidas no persistidas.
    * @param user Perfil humano establecido por el guard, usado para verificar el acceso al sensor.
