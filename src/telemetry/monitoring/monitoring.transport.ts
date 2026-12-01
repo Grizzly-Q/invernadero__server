@@ -366,8 +366,8 @@ export class MonitoringTransport
         });
         client.on('error', () => client.terminate());
         void ready
-          .then(() => {
-            if (client.readyState === WebSocket.OPEN)
+          .then((connectionId) => {
+            if (client.readyState === WebSocket.OPEN) {
               client.send(
                 JSON.stringify({
                   type: 'monitoring.ready',
@@ -375,6 +375,8 @@ export class MonitoringTransport
                   normalIntervalMs: 30000,
                 }),
               );
+              this.monitoring.manualPumpConnected?.(identity.id, connectionId);
+            }
           })
           .catch(() => client.close(1008, 'No autorizado.'));
       });

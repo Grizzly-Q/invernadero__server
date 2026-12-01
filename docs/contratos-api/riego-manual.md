@@ -45,6 +45,8 @@ El estado puede haber avanzado cuando se recibe la respuesta. Hay una sola opera
 
 Al consultar se marca como desconocida una solicitud sin confirmación por más de 10 segundos o un riego que excedió su duración prevista en más de 10 segundos sin confirmar el fin. Nunca se reenvía automáticamente un encendido. La orden inicial vence en cuatro segundos.
 
+Cuando el ESP32 vuelve a conectarse y existe un riego manual `Desconocido`, el servidor solicita su parada hasta tres veces, con tres segundos entre intentos. Solo una confirmación del equipo cierra la ejecución; si no llega, permanece `Desconocido`. Esta reconciliación puede apagar una bomba que siguiera encendida y no consulta su estado físico.
+
 Las operaciones aparecen en el [historial de riegos](historial-riegos.md). En solicitudes pendientes, `startedAt` representa la solicitud; se actualiza al recibir confirmación de inicio. Para operaciones nuevas, inicio y fin se registran como hora UTC de recepción en el servidor, sin zona en la columna histórica. La duración calculada entre esas fechas incluye las diferencias de entrega de red; no es una medición de caudal ni del tiempo físico exacto. Los rechazados devuelven duración `null`.
 
 Errores: 400 para parámetros inválidos; 401 sin sesión; 403 sin ADMIN; 404 si no existe controlador u operación; 409 para conflicto de UUID, otra operación abierta o estado no habilitado; 503 si no se dispone de conexión vigente. Un fallo después de persistir puede dejar una operación incierta: reutilizar el mismo UUID para consultarla mediante el inicio idempotente, sin crear un UUID nuevo para reintentar el encendido.

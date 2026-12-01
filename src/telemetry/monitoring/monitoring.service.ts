@@ -99,11 +99,22 @@ export class MonitoringService {
     event: ManualPumpEvent,
   ) => Promise<void>;
   manualPumpDisconnected?: (controllerId: string) => Promise<void>;
+  manualPumpConnected?: (controllerId: string, connectionId: string) => void;
+  private readonly pendingDisconnects = new Map<string, Promise<void>>();
+
+  /** Comprueba que la conexión sigue siendo la misma antes de una reconciliación. */
+  isDeviceConnection(id: string, connectionId: string): boolean {
+    return this.devices.get(id)?.connectionId === connectionId;
+  }
 
   /** Verifica la conexión vigente y envía una orden manual una sola vez. */
-  async sendManualPump(id: string, command?: ManualPumpCommand): Promise<void> {
+  async sendManualPump(
+    id: string,
+    command?: ManualPumpCommand,
+    connectionId?: string,
+  ): Promise<void> {
     const device = this.devices.get(id);
-    if (!device)
+    if (!device || (connectionId && device.connectionId !== connectionId))
       throw new ServiceUnavailableException('El ESP32 no está conectado.');
     await this.credentials.verifyIdentity(device.identity);
     if (this.devices.get(id) !== device)
@@ -228,6 +239,7 @@ export class MonitoringService {
       this.removeDevice(identity.id, previous.connectionId);
       previous.close();
     }
+    await this.pendingDisconnects.get(identity.id);
     const connectionId = randomUUID();
     this.devices.set(identity.id, { connectionId, identity, send, close });
     for (const [id, subscription] of this.internalSubscriptions)
@@ -242,10 +254,19 @@ export class MonitoringService {
     this.sessions.removeDevice(controllerId);
     this.pump.disconnect(controllerId);
     this.devices.delete(controllerId);
-    void this.manualPumpDisconnected?.(controllerId).catch(() => {
-      new Logger(MonitoringService.name).error(
-        'No se pudo persistir la incertidumbre del riego al desconectar.',
-      );
+    const previous =
+      this.pendingDisconnects.get(controllerId) ?? Promise.resolve();
+    const pending = previous
+      .then(() => this.manualPumpDisconnected?.(controllerId))
+      .catch(() => {
+        new Logger(MonitoringService.name).error(
+          'No se pudo persistir la incertidumbre del riego al desconectar.',
+        );
+      });
+    this.pendingDisconnects.set(controllerId, pending);
+    void pending.finally(() => {
+      if (this.pendingDisconnects.get(controllerId) === pending)
+        this.pendingDisconnects.delete(controllerId);
     });
   }
 

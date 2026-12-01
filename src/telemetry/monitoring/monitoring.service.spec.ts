@@ -50,6 +50,41 @@ describe('Revocación durante la autorización de monitoreo', () => {
 });
 
 describe('Suscripciones internas de lecturas', () => {
+  it('espera a guardar la desconexión antes de admitir la reconexión', async () => {
+    const service = new MonitoringService(
+      {} as AuthService,
+      {
+        verifyIdentity: jest.fn().mockResolvedValue(undefined),
+      } as unknown as ControllerCredentialsService,
+      {} as MonitoringAccessService,
+    );
+    const identity = { id: '1' } as Parameters<
+      MonitoringService['addDevice']
+    >[0];
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    service.manualPumpDisconnected = jest.fn(() => pending);
+    const previous = await service.addDevice(
+      identity,
+      jest.fn().mockReturnValue(true),
+      jest.fn(),
+    );
+    service.removeDevice('1', previous);
+    let ready = false;
+    const reconnect = service
+      .addDevice(identity, jest.fn().mockReturnValue(true), jest.fn())
+      .then(() => {
+        ready = true;
+      });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(ready).toBe(false);
+    release();
+    await reconnect;
+    expect(ready).toBe(true);
+    service.close();
+  });
   it('confirma el fin manual solo después de que su consumidor lo persiste', async () => {
     const service = new MonitoringService(
       {} as AuthService,

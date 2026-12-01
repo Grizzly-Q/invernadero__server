@@ -57,6 +57,9 @@ async function main() {
       .save({ greenhouseId: house.id, name: 'Prueba', active: true });
     const sent: unknown[] = [];
     const monitoring = {
+      isDeviceConnection: () => true,
+      manualPumpConnected: undefined as
+        undefined | ((id: string, connectionId: string) => void),
       sendManualPump: async (_id: string, command?: unknown) => {
         if (command) sent.push(command);
       },
@@ -148,6 +151,29 @@ async function main() {
     assert.equal(
       (await service.status(user.id, controller.id, last.id)).status,
       'Desconocido',
+    );
+    const previousSent = sent.length;
+    monitoring.manualPumpConnected!(controller.id, 'reconexion');
+    for (let i = 0; i < 50 && sent.length === previousSent; i++)
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(sent.at(-1), {
+      type: 'irrigation.stop',
+      requestId: last.requestId,
+    });
+    assert.equal(
+      (await service.status(user.id, controller.id, last.id)).status,
+      'Desconocido',
+    );
+    await service.handleEvent(controller.id, {
+      type: 'irrigation.ack',
+      requestId: last.requestId!,
+      action: 'stop',
+      accepted: true,
+      reason: 'cancelled',
+    });
+    assert.equal(
+      (await service.status(user.id, controller.id, last.id)).status,
+      'Cancelado',
     );
     // Revertir no debe eliminar identidades de operaciones que todavía existen.
     await assert.rejects(

@@ -1,6 +1,7 @@
 import {
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
   OnModuleInit,
 } from '@nestjs/common';
@@ -48,6 +49,46 @@ export class ManualIrrigationService implements OnModuleInit {
         { status: 'Desconocido' },
       );
     };
+    this.monitoring.manualPumpConnected = (id, connectionId) => {
+      void this.reconcileOnReconnect(id, connectionId, 0);
+    };
+  }
+
+  /** Reintenta la parada de un riego manual incierto; solo el ESP32 puede confirmar su cierre. */
+  private async reconcileOnReconnect(
+    id: string,
+    connectionId: string,
+    attempt: number,
+  ): Promise<void> {
+    if (!this.monitoring.isDeviceConnection(id, connectionId)) return;
+    try {
+      const controller = await this.controller(id);
+      const row = await this.source
+        .getRepository(IrrigationExecutionEntity)
+        .findOneBy({
+          greenhouseId: controller.greenhouseId,
+          mode: 'Manual',
+          status: 'Desconocido',
+          requestId: Not(IsNull()),
+        });
+      if (!row || !this.monitoring.isDeviceConnection(id, connectionId)) return;
+      await this.monitoring.sendManualPump(
+        id,
+        { type: 'irrigation.stop', requestId: row.requestId! },
+        connectionId,
+      );
+    } catch {
+      new Logger(ManualIrrigationService.name).warn(
+        'No se pudo enviar la parada de reconciliación.',
+      );
+    }
+    if (attempt < 2 && this.monitoring.isDeviceConnection(id, connectionId)) {
+      const timer = setTimeout(
+        () => void this.reconcileOnReconnect(id, connectionId, attempt + 1),
+        3000,
+      );
+      timer.unref();
+    }
   }
 
   /** Comprueba ausencia de riegos abiertos antes de permitir la prueba de tres segundos. */
